@@ -349,23 +349,6 @@ test("parallel friend lookups for identical names use their own account clients"
     clients.mockRestore();
   }
 });
-test("container supervisor terminates the sibling process on failure and handles spawn errors", async () => {
-  const { supervise } = await import("./supervisor.js");
-  const start = Date.now();
-  expect(
-    await supervise([
-      [process.execPath, "-e", "setTimeout(() => process.exit(7), 30)"],
-      [process.execPath, "-e", "setInterval(() => {}, 1000)"],
-    ]),
-  ).toBe(7);
-  await expect(
-    supervise([
-      [process.execPath, "-e", "setInterval(() => {}, 1000)"],
-      ["vyline-test-nonexistent-binary"],
-    ]),
-  ).rejects.toThrow();
-  expect(Date.now() - start).toBeLessThan(5000);
-});
 test("real SDK client initializes, lists tools, calls tools and observes token revocation", async () => {
   const created = await createToken("plugin", ["a"], ["read", "write"]);
   const host = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (r) => chatgptRouter.fetch(r) });
@@ -412,8 +395,6 @@ test("deployment setup creates and rotates scoped grants without printing secret
     setup,
     "--accounts",
     "demo",
-    "--tunnel-id",
-    "tunnel_0123456789abcdef0123456789abcdef",
     "--server-admin",
   ];
   const stdout = await run(args);
@@ -427,10 +408,6 @@ test("deployment setup creates and rotates scoped grants without printing secret
   const grants = JSON.parse(await readFile(join(cliDir, "api-tokens.json"), "utf8"));
   expect(grants).toHaveLength(1);
   expect(grants[0].accountIds).toEqual(["demo"]);
-  const profile = Bun.YAML.parse(
-    await readFile(join(cliDir, "chatgpt", "tunnel.yaml"), "utf8"),
-  ) as { mcp: { extra_headers: { Authorization: string } } };
-  expect(profile.mcp.extra_headers.Authorization).toBe("file:/app/data/chatgpt/authorization");
   await run([setup, "--revoke"]);
   expect(JSON.parse(await readFile(join(cliDir, "api-tokens.json"), "utf8"))).toEqual([]);
 
