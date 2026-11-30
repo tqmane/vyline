@@ -1820,7 +1820,7 @@ export const MessageBubble = memo(
     );
 
     const readerList = showReaders && (
-      <div className="vy-fade-in mt-1 flex flex-wrap gap-1.5 px-1">
+      <div className="vy-fade-in mt-1 flex flex-wrap gap-1 px-1">
         {readers.length > 0 ? (
           readers.map((r) => {
             const mem = chat.members?.find((m) => m.id === r.id);
@@ -1838,12 +1838,12 @@ export const MessageBubble = memo(
                     ? `${r.name}・${new Date(r.readAt).toLocaleString("ja-JP")}`
                     : r.name
                 }
-                className="flex items-center gap-1 rounded-full bg-[var(--vy-surface-2)] px-2 py-0.5 text-[0.7rem] text-[var(--vy-text-dim)] transition-colors hover:bg-[color-mix(in_oklab,var(--vy-accent)_20%,var(--vy-surface-2))] hover:text-[var(--vy-text)] focus-visible:ring-2 focus-visible:ring-[var(--vy-accent)] focus-visible:outline-none"
+                className="flex items-center gap-1.5 rounded-lg border border-[var(--vy-border)] bg-[var(--vy-surface)] px-2 py-1 text-xs text-[var(--vy-text)] transition-colors hover:bg-[var(--vy-surface-2)] focus-visible:ring-2 focus-visible:ring-[var(--vy-accent)] focus-visible:outline-none"
               >
                 <Avatar
                   glyph={memberGlyph(mem?.avatar ?? "•", streamerMode)}
                   color={mem?.color ?? "#888"}
-                  size={16}
+                  size={20}
                   imageUrl={streamerMode ? undefined : mem?.avatarUrl}
                 />
                 <span>{r.name}</span>

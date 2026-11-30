@@ -1,0 +1,166 @@
+/*
+ * Signal-informed Classic conversation UI for Vyline.
+ *
+ * Contains layout and measurement code adapted from Signal Desktop
+ * (https://github.com/signalapp/Signal-Desktop), especially its conversation
+ * list, message bubble, metadata, conversation header, and composer styles.
+ * Signal Desktop is copyright Signal Messenger, LLC and contributors.
+ *
+ * New Vyline UI code in this file is also licensed under the same terms.
+ *
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
+/* Signal Desktop reference palette, applied only to the built-in Telegram Night
+ * preset. Custom Vyline themes keep their own CSS variables. */
+html[data-ui-mode="legacy"][data-vy-theme-id="telegram-night"] {
+  --vy-bg: #121212 !important;
+  --vy-surface: #1b1b1b !important;
+  --vy-surface-2: #262626 !important;
+  --vy-sidebar: #1b1b1b !important;
+  --vy-text: #f6f6f6 !important;
+  --vy-text-dim: #a3a3a3 !important;
+  --vy-accent: #2c6bed !important;
+  --vy-border: rgba(255, 255, 255, 0.08) !important;
+  --vy-msg-in: #262626 !important;
+  --vy-msg-out: #2c6bed !important;
+  --vy-msg-in-text: #f6f6f6 !important;
+  --vy-msg-out-text: #ffffff !important;
+  --vy-radius: 1.125rem !important;
+  --vy-message-radius: 1.125rem !important;
+  --vy-chat-bg: #121212 !important;
+}
+
+/* --- Signal-informed Classic polish ---
+   Neutral surfaces, compact control heights, and restrained selected states. */
+html[data-ui-mode="legacy"] .vy-sidebar {
+  background: color-mix(in oklab, var(--vy-sidebar) 92%, #000);
+  border-right-color: color-mix(in oklab, var(--vy-border) 62%, transparent);
+}
+
+html[data-ui-mode="legacy"] .vy-sidebar-profile {
+  min-height: 4rem;
+  border-bottom: 1px solid color-mix(in oklab, var(--vy-border) 52%, transparent);
+}
+
+html[data-ui-mode="legacy"] .vy-sidebar-tools > div:first-child {
+  min-height: 2.25rem;
+  border-radius: 0.625rem;
+  background: color-mix(in oklab, var(--vy-surface-2) 82%, transparent);
+}
+
+html[data-ui-mode="legacy"] .vy-sidebar-tabs {
+  gap: 0.125rem;
+  margin-inline: 0.25rem;
+  padding: 0.1875rem;
+  border-radius: 0.625rem;
+  background: color-mix(in oklab, var(--vy-surface-2) 78%, transparent);
+}
+
+html[data-ui-mode="legacy"] .vy-sidebar-tabs button {
+  min-height: 1.75rem;
+  border-radius: 0.4375rem;
+}
+
+html[data-ui-mode="legacy"] .vy-sidebar-tabs button.vy-sidebar-tab-active {
+  background: color-mix(in oklab, var(--vy-text) 10%, transparent);
+  color: var(--vy-text);
+}
+
+html[data-ui-mode="legacy"] .vy-sidebar-row {
+  min-height: 4.5rem;
+  border-radius: 0.625rem;
+}
+
+html[data-ui-mode="legacy"] .vy-sidebar-row-active {
+  background: color-mix(in oklab, var(--vy-accent) 12%, var(--vy-surface-2));
+  color: var(--vy-text);
+}
+
+html[data-ui-mode="legacy"] .vy-sidebar-row-active .vy-sidebar-preview {
+  color: var(--vy-text-dim);
+}
+
+html[data-ui-mode="legacy"] .vy-chat-header {
+  min-height: 3.25rem;
+  border-bottom-color: color-mix(in oklab, var(--vy-border) 58%, transparent);
+  background: color-mix(in oklab, var(--vy-surface) 96%, transparent);
+}
+
+html[data-ui-mode="legacy"] .vy-chat-header-title {
+  font-size: calc(0.95rem * var(--vy-font-scale, 1)) !important;
+  line-height: 1.25;
+}
+
+html[data-ui-mode="legacy"] .vy-chat-surface:not([data-image]) {
+  background-image:
+    radial-gradient(
+      circle at 1px 1px,
+      color-mix(in oklab, var(--vy-text) 2.6%, transparent) 0.7px,
+      transparent 0
+    ),
+    radial-gradient(
+      circle at 17px 19px,
+      color-mix(in oklab, var(--vy-text) 1.5%, transparent) 0.6px,
+      transparent 0
+    );
+  background-size: 32px 32px, 52px 52px;
+}
+
+html[data-ui-mode="legacy"] .vy-chat-surface[data-pattern="0"]:not([data-image]) {
+  background-image: none;
+}
+
+html[data-ui-mode="legacy"] .vy-composer {
+  padding-top: 0.375rem;
+}
+
+html[data-ui-mode="legacy"] .vy-composer-surface {
+  width: 100%;
+  max-width: 44rem;
+  margin-inline: auto;
+  border-color: transparent;
+  border-radius: 1.125rem;
+  background: var(--vy-surface-2);
+  box-shadow: none;
+}
+
+html[data-ui-mode="legacy"] .vy-composer-editor {
+  min-height: 2rem;
+}
+
+html[data-ui-mode="legacy"] .vy-composer-tools button,
+html[data-ui-mode="legacy"] .vy-composer-submit button {
+  width: 2rem;
+  height: 2rem;
+}
+
+html[data-ui-mode="legacy"] .vy-message-meta {
+  font-size: 0.6875rem;
+  line-height: 1;
+  letter-spacing: 0;
+}
+
+html[data-ui-mode="legacy"] .vy-bubble-pad {
+  padding: 0.5rem 0.75rem;
+}
+
+html[data-ui-mode="legacy"] .rounded-msg {
+  border-radius: 1.125rem;
+}
+
+html[data-ui-mode="legacy"] .vy-msg-text,
+html[data-ui-mode="legacy"] .vy-input-text {
+  line-height: 1.42;
+}
+
+@media (max-width: 767px) {
+  html[data-ui-mode="legacy"] .vy-chat-header {
+    min-height: 3.25rem;
+  }
+
+  html[data-ui-mode="legacy"] .vy-composer {
+    padding-inline: 0.5rem;
+    padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  }
+}
