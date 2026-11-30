@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { FACTORY_TELEGRAM_NIGHT, resolveRehydratedTheme } from "./classicThemePresets";
 import { THEME_PRESETS, useStore } from "./store";
 
 test("non-color theme edits keep the matching preset identity", () => {
@@ -27,4 +28,21 @@ test("non-color theme edits keep the matching preset identity", () => {
   } finally {
     useStore.setState({ theme: originalTheme });
   }
+});
+
+test("legacy factory colors migrate once, including pattern-only custom themes", () => {
+  const legacyPatternOnly = { ...FACTORY_TELEGRAM_NIGHT, id: "custom", pattern: 0 as const };
+  const migrated = resolveRehydratedTheme(legacyPatternOnly, true);
+
+  expect(migrated.id).toBe("telegram-night");
+  expect(migrated.msgOut).toBe("#2c6bed");
+  expect(migrated.pattern).toBe(0);
+});
+
+test("factory colors intentionally restored after migration stay custom", () => {
+  const restoredFactoryTheme = { ...FACTORY_TELEGRAM_NIGHT, id: "custom" };
+  const resolved = resolveRehydratedTheme(restoredFactoryTheme, false);
+
+  expect(resolved.id).toBe("custom");
+  expect(resolved.msgOut).toBe(FACTORY_TELEGRAM_NIGHT.msgOut);
 });
