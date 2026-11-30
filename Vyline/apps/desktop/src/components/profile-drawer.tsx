@@ -1,5 +1,5 @@
 import { useProfileController } from "@/hooks/useProfileController";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { displayName, type Chat } from "@/lib/store";
 import { api } from "@/api/client";
 import { Avatar } from "@/components/vy-ui";
@@ -28,7 +28,12 @@ import { maskPrivacyText } from "@/lib/settingsPreferences";
 
 export function ProfileDrawer({ chat }: { chat: Chat }) {
   const [albumOpen, setAlbumOpen] = useState(false);
+  const nameInputRef = useRef<HTMLInputElement>(null);
   const { setProfileDrawer, openChat, openMemberProfile, streamerMode, settings, accountId, selfPremium, editing, setEditing, nameInput, setNameInput, rich, busy, actionMsg, setActionMsg, membersLoading, isBlocked, verifyBusy, verifyMsg, commonGroups, agentPrompt, setAgentPrompt, name, backgroundUrl, showBackground, handleTalk, placeCall, saveName, leaveOrBlock, conversationText, exportConversation, verifyBlockStatus, friendship, zoomImage, setZoomImage, privacy, canEditName } = useProfileController(chat, undefined, albumOpen);
+
+  useEffect(() => {
+    if (editing) nameInputRef.current?.focus();
+  }, [editing]);
 
 
   return (
@@ -79,6 +84,7 @@ export function ProfileDrawer({ chat }: { chat: Chat }) {
               {editing && canEditName ? (
                 <div className="mt-3 flex w-full items-center gap-2">
                   <input
+                    ref={nameInputRef}
                     value={nameInput}
                     onChange={(e) => setNameInput(e.target.value)}
                     onKeyDown={(e) => {
@@ -88,6 +94,7 @@ export function ProfileDrawer({ chat }: { chat: Chat }) {
                         void saveName();
                       } else if (e.key === "Escape") {
                         e.preventDefault();
+                        e.stopPropagation();
                         setEditing(false);
                       }
                     }}
