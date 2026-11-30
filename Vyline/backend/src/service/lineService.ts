@@ -120,10 +120,12 @@ import { appendMessageLog, type MessageLogEntry } from "../storage/messageLog.js
 import {
   contentTypeFromFilename,
   importMediaStorageFile,
+  statMediaStorage,
   writeMediaStorageProducedFile,
   writeMediaStorageStream,
   type MediaStorageStat,
 } from "../storage/mediaStorage.js";
+import { loadMediaAutoSavePreference } from "./mediaSavePolicy.js";
 import { dispatchPluginMessage } from "../line/pluginRuntime.js";
 import { isChatLocked, loadLockedChats, setChatLocked } from "../storage/chatLockStore.js";
 import { MediaSendUploadError } from "./mediaSendStaging.js";
@@ -3932,6 +3934,7 @@ async function processSingleOperation(
       if (!isCurrent()) return;
       pushTalkEvent(accountId, { kind: "message", chatMid, message });
       logMessageAsync(accountId, chatMid, message);
+      enqueueIncomingMediaAutoSave(accountId, chatMid, message, isCurrent);
       dispatchPluginMessage(accountId, {
         id: String(message.id),
         chatId: chatMid,
@@ -7106,6 +7109,76 @@ const MEDIA_FAILURE_MAX_ENTRIES = 2_048;
 const MEDIA_OBS_TIMEOUT_MS = Number(process.env.VYLINE_MEDIA_OBS_TIMEOUT_MS ?? 15_000);
 /** プレビュー/RICHのようにバイト列が必要な応答だけに適用する固定RAM上限。 */
 const MEDIA_BUFFERED_RESPONSE_MAX_BYTES = 16 * 1024 * 1024;
+
+const AUTO_SAVE_MEDIA_TYPES = new Set(["IMAGE", "VIDEO", "AUDIO", "FILE"]);
+const INCOMING_MEDIA_SAVE_CONCURRENCY = 2;
+const incomingMediaSavePending = new Set<string>();
+const incomingMediaSaveQueue: Array<{
+  key: string;
+  accountId: string;
+  chatMid: string;
+  messageId: string;
+  isCurrent: () => boolean;
+}> = [];
+let incomingMediaSaveActive = 0;
+
+function drainIncomingMediaAutoSave(): void {
+  while (
+    incomingMediaSaveActive < INCOMING_MEDIA_SAVE_CONCURRENCY &&
+    incomingMediaSaveQueue.length > 0
+  ) {
+    const job = incomingMediaSaveQueue.shift()!;
+    incomingMediaSaveActive += 1;
+    void (async () => {
+      try {
+        if (!job.isCurrent()) return;
+        const enabled = await loadMediaAutoSavePreference(job.accountId).catch(() => true);
+        if (!enabled || !job.isCurrent()) return;
+        const existing = await statMediaStorage(job.accountId, job.chatMid, job.messageId).catch(
+          () => null,
+        );
+        if (existing || !job.isCurrent()) return;
+        await fetchMessageMedia(job.accountId, job.chatMid, job.messageId, false, true);
+      } catch (err) {
+        log.debug(
+          {
+            accountId: job.accountId,
+            chatMid: job.chatMid,
+            messageId: job.messageId,
+            err: err instanceof Error ? err.message : String(err),
+          },
+          "background incoming media auto-save skipped",
+        );
+      } finally {
+        incomingMediaSavePending.delete(job.key);
+        incomingMediaSaveActive -= 1;
+        drainIncomingMediaAutoSave();
+      }
+    })();
+  }
+}
+
+function enqueueIncomingMediaAutoSave(
+  accountId: string,
+  chatMid: string,
+  message: { id: string; contentType: string },
+  isCurrent: () => boolean,
+): void {
+  const ct = String(message.contentType || "").toUpperCase();
+  if (!AUTO_SAVE_MEDIA_TYPES.has(ct)) return;
+  if (!message.id || !chatMid) return;
+  const key = `${accountId}:${chatMid}:${message.id}`;
+  if (incomingMediaSavePending.has(key)) return;
+  incomingMediaSavePending.add(key);
+  incomingMediaSaveQueue.push({
+    key,
+    accountId,
+    chatMid,
+    messageId: String(message.id),
+    isCurrent,
+  });
+  drainIncomingMediaAutoSave();
+}
 
 function rememberMediaFailure(failureKey: string): void {
   mediaFailedAt.delete(failureKey);

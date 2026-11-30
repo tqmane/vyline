@@ -1026,8 +1026,7 @@ export async function markMessageRevoked(
     };
     stored.messageState = stored.isMyMessage ? "revoked-by-self" : "revoked-by-other";
     stored.history = [...(stored.history ?? []), entry];
-    stored.contentType = "UNSENT";
-    stored.text = null;
+    // 元の本文・メディア種別は上書きせず保持する（revokedSnapshot にもスナップショットを残す）
     writeMessageRecord(db, stored);
     const chat = getChatRecord(db, chatMid);
     if (chat?.lastMessageId === messageId)
