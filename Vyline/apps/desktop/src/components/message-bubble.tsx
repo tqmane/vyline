@@ -40,6 +40,7 @@ import {
   IconEdit,
   IconBellOff,
   IconMore,
+  IconEye,
 } from "@/components/icons";
 import { copyText, downloadUrl } from "@/utils/clipboard";
 import { mediaDownloadName } from "@/utils/mediaDownloadName";
@@ -1529,6 +1530,19 @@ export const MessageBubble = memo(
 
     const isMessageEdited = message.edited || Boolean(message.originalText);
 
+    const canReaderList =
+      chat.type === "group" &&
+      settings.showReaderList &&
+      !isRevoked &&
+      message.status !== "sending" &&
+      !message.id.startsWith("pending_");
+
+    const knownReaderCount = new Set([
+      ...(message.readBy ?? []),
+      ...Object.keys(message.readByAt ?? {}),
+    ]).size;
+    const groupReadCount = Math.max(knownReaderCount, message.readCount ?? 0);
+
     const readReceipt = (() => {
       if (isRevoked) return null;
       if (isMe) {
@@ -1551,34 +1565,116 @@ export const MessageBubble = memo(
           );
       }
       if (chat.type === "group") {
-        const knownReaderCount = new Set([
-          ...(message.readBy ?? []),
-          ...Object.keys(message.readByAt ?? {}),
-        ]).size;
-        const count = Math.max(knownReaderCount, message.readCount ?? 0);
-        if (count === 0) return null;
-        return <span className="flex items-center gap-1 opacity-80">{`既読 ${count}`}</span>;
-      }
-      if (!isMe) return null;
-      if (!message.read) {
+        if (canReaderList && (groupReadCount > 0 || showReaders || readersLoading)) {
+          return (
+            <button
+              type="button"
+              data-vy-native-touch="true"
+              onClick={(event) => {
+                event.stopPropagation();
+                toggleReadersPanel(chat.id, message.id);
+              }}
+              className="vy-read-trigger cursor-pointer focus-visible:ring-2 focus-visible:ring-[var(--vy-accent)] focus-visible:outline-none"
+              aria-expanded={showReaders}
+              aria-busy={readersLoading}
+              aria-label={
+                showReaders
+                  ? "既読者一覧を閉じる"
+                  : groupReadCount > 0
+                    ? `既読 ${groupReadCount}人 — クリックして既読者を表示`
+                    : "既読者を表示"
+              }
+              title={showReaders ? "既読者一覧を閉じる" : "クリックして既読者を確認"}
+            >
+              <span>
+                {readersLoading
+                  ? "確認中…"
+                  : groupReadCount > 0
+                    ? `既読 ${groupReadCount}`
+                    : "既読者"}
+              </span>
+              <IconChevron
+                size={11}
+                className={cn("transition-transform", showReaders && "rotate-90")}
+              />
+            </button>
+          );
+        }
+        if (groupReadCount === 0) return null;
         return (
-          <span className="inline-flex opacity-70">
-            <span className="sr-only">送信済み</span>
-            <IconCheck size={12} aria-hidden />
+          <span className="flex items-center gap-1" style={{ color: "var(--vy-accent)" }}>
+            {`既読 ${groupReadCount}`}
           </span>
         );
       }
+      if (!isMe) return null;
+      if (!message.read) return <span className="opacity-65">送信済み</span>;
       return (
-        <span className="inline-flex items-center opacity-85">
-          <span className="sr-only">既読</span>
-          <IconCheck size={12} aria-hidden />
-          <IconCheck size={12} aria-hidden className="-ml-2" />
+        <span className="font-medium" style={{ color: "var(--vy-accent)" }}>
+          既読
         </span>
       );
     })();
 
     const readers = messageReaders(message, chat, streamerMode);
     const reactionGroups = groupReactions(message.reactions ?? [], self?.mid);
+    const quickReactionTypes = [
+      { type: 2, label: "いいね" },
+      { type: 3, label: "ハート" },
+      { type: 4, label: "面白い" },
+      { type: 5, label: "すごい" },
+      { type: 6, label: "悲しい" },
+      { type: 7, label: "びっくり" },
+    ] as const;
+
+    const quickReactionBar = canReactToMessage(message, chat) ? (
+      <div
+        className="flex items-center justify-between gap-0.5"
+        role="group"
+        aria-label="クイックリアクション"
+      >
+        {quickReactionTypes.map(({ type, label }) => {
+          const mine =
+            message.reactions?.some((r) => r.fromMid === (self?.mid ?? "") && r.type === type) ??
+            false;
+          return (
+            <button
+              key={type}
+              type="button"
+              onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                react(type, mine);
+                setMenu(null);
+              }}
+              aria-label={mine ? `${label}を取り消す` : `${label}でリアクション`}
+              title={mine ? `${label}を取り消す` : label}
+              className={cn(
+                "flex h-8 w-8 items-center justify-center rounded-full transition-transform hover:scale-110 hover:bg-[color-mix(in_oklab,var(--vy-text)_10%,transparent)] focus-visible:ring-2 focus-visible:ring-[var(--vy-accent)] focus-visible:outline-none",
+                mine &&
+                  "bg-[color-mix(in_oklab,var(--vy-accent)_20%,transparent)] ring-1 ring-[var(--vy-accent)]",
+              )}
+            >
+              <ReactionGlyph type={type} />
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            setMenu(null);
+            setEmojiReactionOpen(true);
+          }}
+          aria-label="所有している絵文字でリアクション"
+          title="その他の絵文字"
+          className="flex h-8 w-8 items-center justify-center rounded-full text-sm font-semibold text-[var(--vy-text-dim)] transition-colors hover:bg-[color-mix(in_oklab,var(--vy-text)_10%,transparent)] hover:text-[var(--vy-text)] focus-visible:ring-2 focus-visible:ring-[var(--vy-accent)] focus-visible:outline-none"
+        >
+          ＋
+        </button>
+      </div>
+    ) : undefined;
 
     const actionOverlays = <>
       {localDeleteOpen && createPortal(
@@ -1637,6 +1733,7 @@ export const MessageBubble = memo(
             x={menu.x}
             y={menu.y}
             items={menuItems}
+            quickBar={quickReactionBar}
             message={{ id: message.id, text: copyableText, kind: message.kind, mine: isMe, width: menu.width, fontScale: settings.fontScale, compact: settings.compactDensity, mediaUrl: message.kind === "sticker" ? stickerDisplaySrc : message.imageSrc }}
             onClose={() => setMenu(null)}
           />
@@ -1774,18 +1871,11 @@ export const MessageBubble = memo(
       );
     }
 
-    const metaInsideBubble =
-      !isRevoked &&
-      !["sticker", "emoji", "image", "video", "flex", "rich", "location", "file", "contact"].includes(message.kind);
-
     const metaLine = !isRevoked && (
       <div
         className={cn(
-          "vy-message-meta flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[0.7rem]",
-          metaInsideBubble
-            ? "mt-1 w-full flex-row justify-end text-current opacity-70"
-            : "mt-1 px-1 text-[var(--vy-text-dim)]",
-          !metaInsideBubble && (isMe ? "flex-row-reverse" : "flex-row"),
+          "vy-message-meta mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 px-1 text-[0.7rem] text-[var(--vy-text-dim)]",
+          isMe ? "flex-row-reverse" : "flex-row",
         )}
       >
         <time>{formatTime(message.createdAt)}</time>
@@ -1819,55 +1909,94 @@ export const MessageBubble = memo(
       </div>
     );
 
+    const formatReaderTime = (ts: number) => {
+      const date = new Date(ts);
+      const now = new Date();
+      const sameDay =
+        date.getFullYear() === now.getFullYear() &&
+        date.getMonth() === now.getMonth() &&
+        date.getDate() === now.getDate();
+      return sameDay
+        ? formatTime(ts)
+        : date.toLocaleString("ja-JP", {
+            month: "numeric",
+            day: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+          });
+    };
+
     const readerList = showReaders && (
-      <div className="vy-fade-in mt-1 flex min-w-36 flex-col gap-0.5 px-1">
-        {readers.length > 0 ? (
-          readers.map((r) => {
-            const mem = chat.members?.find((m) => m.id === r.id);
-            return (
-              <button
-                key={r.id}
-                type="button"
-                data-vy-native-touch="true"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  openMemberProfile(chat.id, r.id);
-                }}
-                title={
-                  r.readAt != null
-                    ? `${r.name}・${new Date(r.readAt).toLocaleString("ja-JP")}`
-                    : r.name
-                }
-                className="flex items-center gap-2 rounded-md px-1 py-0.5 text-xs text-[var(--vy-text)] transition-colors hover:bg-[var(--vy-surface-2)] focus-visible:ring-2 focus-visible:ring-[var(--vy-accent)] focus-visible:outline-none"
-              >
-                <Avatar
-                  glyph={memberGlyph(mem?.avatar ?? "•", streamerMode)}
-                  color={mem?.color ?? "#888"}
-                  size={20}
-                  imageUrl={streamerMode ? undefined : mem?.avatarUrl}
-                />
-                <span className="min-w-0 flex-1 truncate text-left">{r.name}</span>
-                {r.readAt != null && (
-                  <span className="shrink-0 text-[0.68rem] text-[var(--vy-text-dim)]">
-                    {new Date(r.readAt).toLocaleString("ja-JP", {
-                      month: "numeric",
-                      day: "numeric",
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })}
-                  </span>
-                )}
-              </button>
-            );
-          })
-        ) : (
-          <span className="text-[0.7rem] text-[var(--vy-text-dim)]">
+      <div
+        className="vy-fade-in mt-1.5 min-w-52 max-w-72 rounded-xl border border-[var(--vy-border)] bg-[var(--vy-surface)] p-2 shadow-md"
+        role="region"
+        aria-label="既読者一覧"
+      >
+        <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-[var(--vy-border)] pb-1">
+          <span className="flex items-center gap-1.5 text-[0.72rem] font-semibold text-[var(--vy-text)]">
+            <IconEye size={13} className="text-[var(--vy-accent)]" />
             {readersLoading
-              ? "既読情報を取得しています"
+              ? "既読者を確認中…"
+              : `既読 ${readers.length > 0 ? readers.length : groupReadCount}人`}
+          </span>
+          <button
+            type="button"
+            data-vy-native-touch="true"
+            onClick={(event) => {
+              event.stopPropagation();
+              toggleReadersPanel(chat.id, message.id);
+            }}
+            aria-label="既読者一覧を閉じる"
+            title="閉じる"
+            className="flex h-5 w-5 items-center justify-center rounded-full text-[var(--vy-text-dim)] transition-colors hover:bg-[var(--vy-surface-2)] hover:text-[var(--vy-text)] focus-visible:ring-2 focus-visible:ring-[var(--vy-accent)] focus-visible:outline-none"
+          >
+            <IconClose size={12} />
+          </button>
+        </div>
+        {readers.length > 0 ? (
+          <div className="flex max-h-48 flex-col gap-0.5 overflow-y-auto">
+            {readers.map((r) => {
+              const mem = chat.members?.find((m) => m.id === r.id);
+              return (
+                <button
+                  key={r.id}
+                  type="button"
+                  data-vy-native-touch="true"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    openMemberProfile(chat.id, r.id);
+                  }}
+                  title={
+                    r.readAt != null
+                      ? `${r.name}・${new Date(r.readAt).toLocaleString("ja-JP")}`
+                      : r.name
+                  }
+                  className="flex items-center gap-2 rounded-lg px-1.5 py-1 text-xs text-[var(--vy-text)] transition-colors hover:bg-[var(--vy-surface-2)] focus-visible:ring-2 focus-visible:ring-[var(--vy-accent)] focus-visible:outline-none"
+                >
+                  <Avatar
+                    glyph={memberGlyph(mem?.avatar ?? "•", streamerMode)}
+                    color={mem?.color ?? "#888"}
+                    size={22}
+                    imageUrl={streamerMode ? undefined : mem?.avatarUrl}
+                  />
+                  <span className="min-w-0 flex-1 truncate text-left font-medium">{r.name}</span>
+                  {r.readAt != null && (
+                    <span className="shrink-0 text-[0.68rem] tabular-nums text-[var(--vy-text-dim)]">
+                      {formatReaderTime(r.readAt)}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="px-1 py-1 text-[0.72rem] text-[var(--vy-text-dim)]">
+            {readersLoading
+              ? "既読情報を取得しています…"
               : (message.readCount ?? 0) > 0
                 ? "既読者の名前を取得できませんでした"
-                : "既読者はいません"}
-          </span>
+                : "まだ既読者はいません"}
+          </p>
         )}
       </div>
     );
@@ -2250,7 +2379,7 @@ export const MessageBubble = memo(
               ? "max-w-full"
               : message.kind === "flex" || message.kind === "rich"
                 ? "max-w-[min(100%,360px)]"
-                : "max-w-[min(82%,306px)] md:max-w-[min(64%,370px)] xl:max-w-[min(58%,560px)]",
+                : "max-w-[min(86%,360px)] md:max-w-[min(74%,520px)] xl:max-w-[min(66%,620px)]",
             isMe ? "items-end" : "items-start",
           )}
           style={{
@@ -2636,12 +2765,11 @@ export const MessageBubble = memo(
                 </div>
               )}
               <MessageLinkPreviews message={message} text={showOriginal && message.originalText ? message.originalText : message.text ?? ""} allowFetch={!isRevoked && message.kind === "text"} />
-              {metaInsideBubble ? metaLine : null}
             </div>
             );
           })()}
 
-          {!metaInsideBubble && metaLine}
+          {metaLine}
           {readerList}
           {reactionGroups.length > 0 && !isRevoked && (
             <>
@@ -2696,6 +2824,26 @@ export const MessageBubble = memo(
                 </button>
               );
             })()}
+            {canReaderList && (
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  toggleReadersPanel(chat.id, message.id);
+                }}
+                aria-label={showReaders ? "既読者を閉じる" : "既読者を表示"}
+                aria-expanded={showReaders}
+                title={showReaders ? "既読者を閉じる" : "既読者を確認"}
+                className={cn(
+                  "flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-[var(--vy-surface-2)] focus-visible:ring-2 focus-visible:ring-[var(--vy-accent)] focus-visible:outline-none",
+                  showReaders
+                    ? "bg-[color-mix(in_oklab,var(--vy-accent)_18%,transparent)] text-[var(--vy-accent)]"
+                    : "text-[var(--vy-text-dim)] hover:text-[var(--vy-text)]",
+                )}
+              >
+                <IconEye size={14} />
+              </button>
+            )}
             <button
               type="button"
               onClick={(event) => {
