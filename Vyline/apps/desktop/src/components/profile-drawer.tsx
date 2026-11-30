@@ -16,15 +16,18 @@ import {
   IconCheck,
   IconDownload,
   IconMemo,
+  IconPhoto,
 } from "@/components/icons";
 import { looksLikeMid } from "@/lib/mappers";
 import { canStartCall } from "@/utils/callAllowlist";
 import { AgentIActionDialog } from "@/components/agent-i-action-dialog";
 import { MediaLightbox } from "./media-lightbox";
+import { AlbumModal } from "./album-modal";
 import { lineAvatarUrl } from "@/utils/lineMedia";
 import { maskPrivacyText } from "@/lib/settingsPreferences";
 
 export function ProfileDrawer({ chat }: { chat: Chat }) {
+  const [albumOpen, setAlbumOpen] = useState(false);
   const { setProfileDrawer, openChat, openMemberProfile, streamerMode, settings, accountId, selfPremium, editing, setEditing, nameInput, setNameInput, rich, busy, actionMsg, setActionMsg, membersLoading, isBlocked, verifyBusy, verifyMsg, commonGroups, agentPrompt, setAgentPrompt, name, backgroundUrl, showBackground, handleTalk, placeCall, saveName, leaveOrBlock, conversationText, exportConversation, verifyBlockStatus, friendship, zoomImage, setZoomImage, privacy, canEditName } = useProfileController(chat);
 
   useEffect(() => {
@@ -188,6 +191,22 @@ export function ProfileDrawer({ chat }: { chat: Chat }) {
             <Action icon={<IconDownload size={20} />} label="トーク保存" onClick={() => void exportConversation()} />
           </div>
 
+          {!streamerMode && accountId && chat.type === "group" && !chat.left && (
+            <button
+              type="button"
+              onClick={() => setAlbumOpen(true)}
+              className="mt-3 flex w-full items-center gap-3 rounded-xl border border-[var(--vy-border)] px-3 py-2.5 text-left transition-colors hover:bg-[var(--vy-surface-2)] focus-visible:ring-2 focus-visible:ring-[var(--vy-accent)] focus-visible:outline-none"
+            >
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--vy-accent)]/15 text-[var(--vy-accent)]">
+                <IconPhoto size={18} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-medium">アルバム</span>
+                <span className="block text-xs text-[var(--vy-text-dim)]">共有された写真・動画を見る</span>
+              </span>
+            </button>
+          )}
+
           {!streamerMode && settings.betaAgentI && chat.type === "friend" && !chat.isSelf && (
             <button
               type="button"
@@ -322,6 +341,7 @@ export function ProfileDrawer({ chat }: { chat: Chat }) {
           {!privacy.names && actionMsg && <p className="mt-2 text-xs text-[var(--vy-text-dim)]">{maskPrivacyText(actionMsg, settings)}</p>}
         </div>
       </aside>
+      {albumOpen && accountId && <AlbumModal accountId={accountId} chatId={chat.id} onClose={() => setAlbumOpen(false)} />}
       {zoomImage && !privacy.avatars && <MediaLightbox src={lineAvatarUrl(zoomImage) ?? ""} alt="プロフィール画像" onClose={() => setZoomImage(null)} />}
       {agentPrompt && !privacy.names && maskPrivacyText(agentPrompt, settings) === agentPrompt && (
         <AgentIActionDialog
