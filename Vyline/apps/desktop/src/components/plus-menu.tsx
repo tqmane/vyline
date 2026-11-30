@@ -950,8 +950,14 @@ export function PlusMenu({
   useEffect(() => {
     if (!open || embedded) return;
     updateMenuPosition();
+    const frame = requestAnimationFrame(() => {
+      menuRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    });
     window.addEventListener("resize", updateMenuPosition);
-    return () => window.removeEventListener("resize", updateMenuPosition);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("resize", updateMenuPosition);
+    };
   }, [embedded, open, updateMenuPosition]);
 
   const items: {
