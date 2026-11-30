@@ -1141,23 +1141,10 @@ function MessageInputSession({ chatId }: { chatId: string }) {
                 chatId={chatId}
                 accessoryItems={[
                   {
-                    key: "media",
-                    label: "写真・動画を添付",
-                    icon: <IconPhoto size={19} />,
-                    onClick: () => pickFiles("media"),
-                  },
-                  {
                     key: "file",
                     label: "ファイルを添付",
                     icon: <IconPaperclip size={19} />,
                     onClick: () => pickFiles("file"),
-                  },
-                  {
-                    key: "sticker",
-                    label: "スタンプ・絵文字",
-                    icon: <IconSmile size={19} />,
-                    active: picker,
-                    onClick: () => setPicker((p) => !p),
                   },
                   {
                     key: "mute",
@@ -1179,13 +1166,15 @@ function MessageInputSession({ chatId }: { chatId: string }) {
                     : []),
                 ]}
               />
+              <IconButton label="写真・動画を添付" onClick={() => pickFiles("media")}>
+                <IconPhoto size={20} />
+              </IconButton>
               <IconButton
-                className="vy-composer-secondary-tool"
-                label="スタンプ・絵文字"
-                active={picker}
-                onClick={() => setPicker((p) => !p)}
+                className="vy-composer-desktop-only"
+                label="ファイルを添付"
+                onClick={() => pickFiles("file")}
               >
-                <IconSmile size={20} />
+                <IconPaperclip size={19} />
               </IconButton>
             </div>
 
@@ -1241,6 +1230,38 @@ function MessageInputSession({ chatId }: { chatId: string }) {
                     : "text-[var(--vy-text)]",
                 )}
               />
+            </div>
+
+            <div className="vy-composer-trailing-tools">
+              <IconButton
+                label="スタンプ・絵文字"
+                active={picker}
+                onClick={() => setPicker((p) => !p)}
+              >
+                <IconSmile size={20} />
+              </IconButton>
+              <IconButton
+                className="vy-composer-desktop-only"
+                label={
+                  muteNext
+                    ? "ミュートメッセージ: 有効（通知なしで送信）"
+                    : "ミュートメッセージ: 無効（クリックで有効化）"
+                }
+                active={muteNext}
+                onClick={() => setMuteNext((m) => !m)}
+              >
+                <IconBellOff size={19} />
+              </IconButton>
+              {agentEnabled && draft.trim() && (
+                <IconButton
+                  className="vy-composer-desktop-only"
+                  label="AIで文章を整える"
+                  active={agentOpen}
+                  onClick={() => setAgentOpen(true)}
+                >
+                  <IconSpark size={19} />
+                </IconButton>
+              )}
             </div>
 
             <div className="vy-composer-submit">
