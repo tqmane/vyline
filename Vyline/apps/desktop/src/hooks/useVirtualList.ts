@@ -81,10 +81,22 @@ export function useVirtualList<T>({
     const anchor = anchorRef.current;
     if (!anchor) return;
     const row = elements.current.get(anchor.key);
-    if (!row) return;
+    if (!row) {
+      const estimatedTop = layoutRef.current.offsets.byKey.get(anchor.key);
+      if (estimatedTop === undefined) return;
+      const desiredOffset = anchor.center
+        ? Math.max(0, estimatedTop - el.clientHeight / 2)
+        : Math.max(0, estimatedTop - 12);
+      const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
+      const clamped = Math.min(desiredOffset, maxTop);
+      if (Math.abs(clamped - el.scrollTop) > 0.5) {
+        el.scrollTo({ top: clamped, behavior: "auto" });
+      }
+      return;
+    }
 
     const rowTop = row.getBoundingClientRect().top - el.getBoundingClientRect().top;
-    const desiredTop = anchor.center ? el.clientHeight / 2 : 0;
+    const desiredTop = anchor.center ? el.clientHeight / 2 : 12;
     const nextTop = Math.max(0, el.scrollTop + rowTop - desiredTop);
     if (Math.abs(nextTop - el.scrollTop) > 0.5) {
       el.scrollTo({ top: nextTop, behavior: "auto" });
@@ -172,7 +184,15 @@ export function useVirtualList<T>({
       scrollTop +
       (anchorOffset !== undefined && anchorRow ? anchorOffset - anchorRow.listOffset : 0);
     const safeMax = Math.max(0, offsets.total - viewportH);
-    const rawTop = keepBottomRef.current ? safeMax : shiftedTop;
+    const activeAnchor = anchorRef.current;
+    const activeAnchorOffset = activeAnchor ? offsets.byKey.get(activeAnchor.key) : undefined;
+    const rawTop = keepBottomRef.current
+      ? safeMax
+      : activeAnchor && activeAnchorOffset !== undefined
+        ? activeAnchor.center
+          ? Math.max(0, activeAnchorOffset - viewportH / 2)
+          : Math.max(0, activeAnchorOffset - 12)
+        : shiftedTop;
     const clampedTop = Number.isFinite(rawTop) ? Math.min(Math.max(0, rawTop), safeMax) : 0;
     const start = clampedTop - buffer;
     const end = clampedTop + viewportH + buffer;
@@ -317,7 +337,7 @@ export function useVirtualList<T>({
       el.removeEventListener("pointerdown", releaseAutoPosition);
       el.removeEventListener("keydown", releaseForScrollKey);
     };
-  }, [resetKey, releaseAutoPosition]);
+  }, [resetKey, rows.length, releaseAutoPosition]);
 
   useEffect(() => {
     return () => {
