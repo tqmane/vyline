@@ -6,12 +6,7 @@ import {
   type Chat as LineChat,
   type Message as LineMessage,
 } from "@vyline/types";
-import {
-  FACTORY_TELEGRAM_NIGHT,
-  THEME_PRESETS,
-  hasFactoryTelegramNightColors,
-  themeColorsEqual,
-} from "./classicThemePresets.js";
+import { THEME_PRESETS, resolveRehydratedTheme, themeColorsEqual } from "./classicThemePresets.js";
 import type {
   Chat,
   ChatSort,
@@ -604,6 +599,8 @@ type State = {
   chatPaneSizes: number[];
   focusedChatPane: number;
   theme: VyTheme;
+  /** 0/未設定: 旧Telegram Night配色の一度きり移行が未実施。 */
+  classicThemeMigrationVersion: number;
   settings: Settings;
   chats: Chat[];
   messages: Message[];
@@ -947,6 +944,7 @@ export const useStore = create<State>()(
       chatPaneSizes: [],
       focusedChatPane: 0,
       theme: THEME_PRESETS[0]!,
+      classicThemeMigrationVersion: 0,
       settings: {
         ...NONCALL_SETTINGS_DEFAULTS,
         animationMode: "vyline",
@@ -4053,6 +4051,7 @@ export const useStore = create<State>()(
       name: "vyline:store",
       partialize: (s) => ({
         theme: s.theme,
+        classicThemeMigrationVersion: s.classicThemeMigrationVersion,
         settings: s.settings,
         sidebarWidth: s.sidebarWidth,
         customOrder: s.customOrder,
@@ -4101,28 +4100,12 @@ export const useStore = create<State>()(
         const unseen = state.seenUpdateVersion !== UPDATE_NOTES.version;
         state.showUpdateNote = unseen;
         if (state.theme) {
-          const telegramNight = THEME_PRESETS.find((p) => p.id === "telegram-night");
-          if (
-            state.theme.id === "telegram-night" &&
-            telegramNight &&
-            hasFactoryTelegramNightColors(state.theme)
-          ) {
-            state.theme = {
-              ...telegramNight,
-              radius:
-                state.theme.radius === FACTORY_TELEGRAM_NIGHT.radius
-                  ? telegramNight.radius
-                  : state.theme.radius,
-              pattern: state.theme.pattern,
-              chatImage: state.theme.chatImage,
-            };
-          } else {
-            const match =
-              THEME_PRESETS.find((p) => p.id === state.theme.id) ??
-              THEME_PRESETS.find((p) => themeColorsEqual(p, state.theme));
-            if (match) state.theme = { ...match, ...state.theme, id: match.id, name: match.name };
-          }
+          state.theme = resolveRehydratedTheme(
+            state.theme,
+            state.classicThemeMigrationVersion !== 1,
+          );
         }
+        state.classicThemeMigrationVersion = 1;
         if (unseen) {
           state.screen = "home";
         } else {

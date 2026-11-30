@@ -63,3 +63,23 @@ export function themeColorsEqual(left: VyTheme, right: VyTheme): boolean {
 export function hasFactoryTelegramNightColors(theme: VyTheme): boolean {
   return themeColorsEqual(theme, baseTelegramNight);
 }
+
+export function migrateFactoryTelegramNightTheme(theme: VyTheme): VyTheme {
+  return {
+    ...SIGNAL_TELEGRAM_NIGHT,
+    radius:
+      theme.radius === FACTORY_TELEGRAM_NIGHT.radius ? SIGNAL_TELEGRAM_NIGHT.radius : theme.radius,
+    pattern: theme.pattern,
+    chatImage: theme.chatImage,
+  };
+}
+
+export function resolveRehydratedTheme(theme: VyTheme, shouldMigrateFactoryTheme: boolean): VyTheme {
+  if (shouldMigrateFactoryTheme && hasFactoryTelegramNightColors(theme)) {
+    return migrateFactoryTelegramNightTheme(theme);
+  }
+  const match =
+    THEME_PRESETS.find((preset) => preset.id === theme.id) ??
+    THEME_PRESETS.find((preset) => themeColorsEqual(preset, theme));
+  return match ? { ...match, ...theme, id: match.id, name: match.name } : theme;
+}
