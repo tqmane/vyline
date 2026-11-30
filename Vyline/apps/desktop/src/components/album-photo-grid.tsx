@@ -72,9 +72,31 @@ export function AlbumPhotoGrid({ accountId, chatId, albumId, photos, loading, on
         const chosen = selected.has(photo.id);
         return <div key={photo.id} className={`group relative aspect-square overflow-hidden rounded-lg border bg-black ${chosen ? "border-[var(--vy-accent)] ring-2 ring-[var(--vy-accent)]" : "border-[var(--vy-border)]"}`}>
           {failed[photo.id] ? (
-            <button type="button" aria-label={photo.kind === "video" ? "動画を再読み込み" : "写真を再読み込み"} onClick={() => { setFailed(previous => ({ ...previous, [photo.id]: false })); setRetries(previous => ({ ...previous, [photo.id]: (previous[photo.id] ?? 0) + 1 })); }} className="flex h-full w-full flex-col items-center justify-center gap-1 p-3 text-xs text-white/80">
-              読み込めませんでした
-              <span className="underline">再読み込み</span>
+            <button
+              type="button"
+              aria-label={selecting ? `${photo.kind === "video" ? "動画" : "写真"} ${index + 1} を選択` : photo.kind === "video" ? "動画を再読み込み" : "写真を再読み込み"}
+              aria-pressed={selecting ? chosen : undefined}
+              onClick={() => {
+                if (selecting) {
+                  toggleSelected(photo.id);
+                  return;
+                }
+                setFailed(previous => ({ ...previous, [photo.id]: false }));
+                setRetries(previous => ({ ...previous, [photo.id]: (previous[photo.id] ?? 0) + 1 }));
+              }}
+              className="flex h-full w-full flex-col items-center justify-center gap-1 p-3 text-xs text-white/80"
+            >
+              {selecting ? "読み込めませんでした" : (
+                <>
+                  読み込めませんでした
+                  <span className="underline">再読み込み</span>
+                </>
+              )}
+              {selecting && (
+                <span className={`absolute right-1.5 top-1.5 flex h-7 w-7 items-center justify-center rounded-full border ${chosen ? "border-[var(--vy-accent)] bg-[var(--vy-accent)] text-white" : "border-white/70 bg-black/35 text-transparent"}`}>
+                  <IconCheck size={15} />
+                </span>
+              )}
             </button>
           ) : (
             <button type="button" aria-label={`${photo.kind === "video" ? "動画" : "写真"} ${index + 1} を${selecting ? "選択" : "表示"}`} aria-pressed={selecting ? chosen : undefined} onClick={() => selecting ? toggleSelected(photo.id) : setZoomIndex(index)} className="block h-full w-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--vy-accent)]">
