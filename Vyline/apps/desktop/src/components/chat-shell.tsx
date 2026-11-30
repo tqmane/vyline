@@ -23,6 +23,7 @@ import { startSerialPoll } from "@/lib/serialPoll";
 import { isDesktopInteraction } from "@/lib/interactionEnvironment";
 import { isComposeMode, useDesignSystemStore } from "@/ui/design-system-store";
 import { KmpAppHost } from "@/ui/kmp-app-host";
+import "@/ui/signal-conversation.css";
 
 function useWideChatLayout(): boolean {
   const [wide, setWide] = useState(() =>
