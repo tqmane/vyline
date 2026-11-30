@@ -18,12 +18,15 @@ export function MessageContextMenu({
   x,
   y,
   items,
+  quickBar,
   onClose,
   message,
 }: {
   x: number;
   y: number;
   items: MenuItem[];
+  /** ルートメニュー最上部に表示するクイック操作バー（例: クイックリアクション） */
+  quickBar?: React.ReactNode;
   message?: NativeMenuMessage;
   onClose: () => void;
 }) {
@@ -89,7 +92,7 @@ export function MessageContextMenu({
     if (nx < 8) nx = 8;
     if (ny < 8) ny = 8;
     setPos({ x: nx, y: ny });
-  }, [native, x, y, current]);
+  }, [native, x, y, current, quickBar]);
 
   useEffect(() => {
     if (native) return;
@@ -157,6 +160,11 @@ export function MessageContextMenu({
           buttons[next]?.focus();
         }}
       >
+        {isRoot && quickBar && (
+          <div className="mb-1 border-b border-[var(--vy-border)] px-2 pb-1.5 pt-1">
+            {quickBar}
+          </div>
+        )}
         {!isRoot && (
           <button
             type="button"
