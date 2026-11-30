@@ -6,7 +6,12 @@ import {
   type Chat as LineChat,
   type Message as LineMessage,
 } from "@vyline/types";
-import { THEME_PRESETS } from "@vyline/themes";
+import {
+  FACTORY_TELEGRAM_NIGHT,
+  THEME_PRESETS,
+  hasFactoryTelegramNightColors,
+  themeColorsEqual,
+} from "./classicThemePresets.js";
 import type {
   Chat,
   ChatSort,
@@ -2799,9 +2804,7 @@ export const useStore = create<State>()(
       updateThemeField: (field, value) =>
         set((st) => {
           const next = { ...st.theme, [field]: value };
-          const preset = THEME_PRESETS.find(
-            (p) => p.accent === next.accent && p.bg === next.bg && p.msgOut === next.msgOut,
-          );
+          const preset = THEME_PRESETS.find((p) => themeColorsEqual(p, next));
           return {
             theme: preset
               ? { ...next, id: preset.id, name: preset.name }
@@ -4098,15 +4101,27 @@ export const useStore = create<State>()(
         const unseen = state.seenUpdateVersion !== UPDATE_NOTES.version;
         state.showUpdateNote = unseen;
         if (state.theme) {
-          const match =
-            THEME_PRESETS.find((p) => p.id === state.theme.id) ??
-            THEME_PRESETS.find(
-              (p) =>
-                p.accent === state.theme.accent &&
-                p.bg === state.theme.bg &&
-                p.msgOut === state.theme.msgOut,
-            );
-          if (match) state.theme = { ...match, ...state.theme, id: match.id, name: match.name };
+          const telegramNight = THEME_PRESETS.find((p) => p.id === "telegram-night");
+          if (
+            state.theme.id === "telegram-night" &&
+            telegramNight &&
+            hasFactoryTelegramNightColors(state.theme)
+          ) {
+            state.theme = {
+              ...telegramNight,
+              radius:
+                state.theme.radius === FACTORY_TELEGRAM_NIGHT.radius
+                  ? telegramNight.radius
+                  : state.theme.radius,
+              pattern: state.theme.pattern,
+              chatImage: state.theme.chatImage,
+            };
+          } else {
+            const match =
+              THEME_PRESETS.find((p) => p.id === state.theme.id) ??
+              THEME_PRESETS.find((p) => themeColorsEqual(p, state.theme));
+            if (match) state.theme = { ...match, ...state.theme, id: match.id, name: match.name };
+          }
         }
         if (unseen) {
           state.screen = "home";
