@@ -1562,13 +1562,15 @@ export const MessageBubble = memo(
       if (!isMe) return null;
       if (!message.read) {
         return (
-          <span className="inline-flex opacity-70" aria-label="送信済み">
+          <span className="inline-flex opacity-70">
+            <span className="sr-only">送信済み</span>
             <IconCheck size={12} aria-hidden />
           </span>
         );
       }
       return (
-        <span className="inline-flex items-center opacity-85" aria-label="既読">
+        <span className="inline-flex items-center opacity-85">
+          <span className="sr-only">既読</span>
           <IconCheck size={12} aria-hidden />
           <IconCheck size={12} aria-hidden className="-ml-2" />
         </span>

@@ -670,7 +670,7 @@ html[data-ui-mode="legacy"] .vy-chat-surface:not([data-image]) {
   background-size: 32px 32px, 52px 52px;
 }
 
-html[data-ui-mode="legacy"] .vy-chat-surface[data-pattern="0"] {
+html[data-ui-mode="legacy"] .vy-chat-surface[data-pattern="0"]:not([data-image]) {
   background-image: none;
 }
 
@@ -684,7 +684,7 @@ html[data-ui-mode="legacy"] .vy-composer-surface {
   margin-inline: auto;
   border-color: transparent;
   border-radius: 1.125rem;
-  background: var(--vy-msg-in);
+  background: var(--vy-surface-2);
   box-shadow: none;
 }
 
