@@ -68,6 +68,9 @@ export function MediaLightbox({
   }, []);
 
   const toggleZoom = () => setView((current) => ({ scale: current.scale > 1 ? 1 : 2, x: 0, y: 0 }));
+  useEffect(() => {
+    setView({ scale: 1, x: 0, y: 0 });
+  }, [url]);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const controllerTarget = useControllerPortalTarget();
 
@@ -383,6 +386,7 @@ export function MediaLightbox({
             onLostPointerCapture={(event) => pointers.current.delete(event.pointerId)}
           >
             <img
+              key={url}
               src={url}
               alt={alt}
               onError={hideBrokenMedia}
