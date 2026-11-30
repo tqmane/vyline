@@ -4,24 +4,6 @@
 
 ARG BUN_VERSION=1.4.0
 ARG VYLINE_VERSION=dev
-FROM --platform=$BUILDPLATFORM golang:1.27.1-bookworm AS openai-tunnel
-ARG TARGETOS
-ARG TARGETARCH
-WORKDIR /src/tunnel-client
-# Upstream v0.0.14 binaries contain vulnerable x/net and OpenTelemetry SDK versions.
-# Keep the complete upstream CLI, rebuilding its pinned source with patched dependency locks.
-RUN curl --fail --location --retry 3 \
-      https://codeload.github.com/openai/tunnel-client/tar.gz/0f870e50a973fa820d4c409000059e181e8d242b -o /tmp/tunnel-source.tar.gz \
-  && echo "0281b17c0979f9db1ae2b41b0b66df697d646e726995756a003c6ffc51a64c10  /tmp/tunnel-source.tar.gz" | sha256sum --check - \
-  && tar -xzf /tmp/tunnel-source.tar.gz --strip-components=1 -C /src/tunnel-client
-COPY Vyline/integrations/vyline-chatgpt/tunnel-client/go.mod Vyline/integrations/vyline-chatgpt/tunnel-client/go.sum ./
-RUN --mount=type=cache,target=/go/pkg/mod \
-    --mount=type=cache,target=/root/.cache/go-build \
-    GOTOOLCHAIN=local go mod download && go mod verify \
-  && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} GOTOOLCHAIN=local \
-    go build -mod=readonly -trimpath -buildvcs=false \
-      -ldflags="-s -w -X github.com/openai/tunnel-client/pkg/version.semanticVersion=0.0.14-vyline.1 -X github.com/openai/tunnel-client/pkg/version.GitSHA=0f870e50a973fa820d4c409000059e181e8d242b" \
-      -o /usr/local/bin/tunnel-client ./cmd/client
 
 FROM eclipse-temurin:17-jdk-jammy AS compose-java
 
@@ -87,7 +69,6 @@ COPY --from=build /app/openapi.yaml ./openapi.yaml
 COPY --from=build /app/Vyline/backend/src ./Vyline/backend/src
 COPY --from=build /app/Vyline/apps/desktop/dist ./Vyline/apps/desktop/dist
 COPY docker-entrypoint.sh /usr/local/bin/vyline-entrypoint
-COPY --from=openai-tunnel /usr/local/bin/tunnel-client /usr/local/bin/tunnel-client
 RUN mkdir -p /app/data /app/storage \
   && chown -R bun:bun /app/data /app/storage \
   && chmod 0755 /usr/local/bin/vyline-entrypoint

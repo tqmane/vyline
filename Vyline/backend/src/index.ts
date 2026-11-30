@@ -180,8 +180,8 @@ app.use("*", requestDiagnostics((c) => {
 app.get("/healthz", (c) => c.json({ ok: true, status: "ready" }));
 app.route("/mcp", mcpRouter);
 app.route("/v1/chatgpt", chatgptRouter);
-// The private tunnel uses a scoped bearer grant, not OAuth. Do not serve the SPA
-// as a successful OAuth discovery document to tunnel-client's readiness probes.
+// The ChatGPT MCP endpoint uses a scoped bearer grant, not OAuth. Do not serve
+// the SPA as a successful OAuth discovery document.
 app.get("/.well-known/oauth-protected-resource", (c) => c.notFound());
 app.get("/.well-known/oauth-protected-resource/*", (c) => c.notFound());
 app.get("/api/v1/status", (c) =>
