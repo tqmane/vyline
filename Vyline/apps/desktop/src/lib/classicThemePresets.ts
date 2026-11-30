@@ -75,7 +75,18 @@ export function migrateFactoryTelegramNightTheme(theme: VyTheme): VyTheme {
 }
 
 export function resolveRehydratedTheme(theme: VyTheme, shouldMigrateFactoryTheme: boolean): VyTheme {
-  if (shouldMigrateFactoryTheme && hasFactoryTelegramNightColors(theme)) {
+  // Exact factory-colored custom themes may be intentional user themes. Migrate
+  // those only when a non-color preset edit makes the legacy provenance explicit.
+  const legacyCustomizedPreset =
+    theme.id === "telegram-night" ||
+    theme.pattern !== FACTORY_TELEGRAM_NIGHT.pattern ||
+    theme.radius !== FACTORY_TELEGRAM_NIGHT.radius ||
+    theme.chatImage !== FACTORY_TELEGRAM_NIGHT.chatImage;
+  if (
+    shouldMigrateFactoryTheme &&
+    legacyCustomizedPreset &&
+    hasFactoryTelegramNightColors(theme)
+  ) {
     return migrateFactoryTelegramNightTheme(theme);
   }
   const match =

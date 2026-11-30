@@ -46,3 +46,12 @@ test("factory colors intentionally restored after migration stay custom", () => 
   expect(resolved.id).toBe("custom");
   expect(resolved.msgOut).toBe(FACTORY_TELEGRAM_NIGHT.msgOut);
 });
+
+test("an exact factory-colored custom theme is not claimed by migration", () => {
+  const savedCustom = { ...FACTORY_TELEGRAM_NIGHT, id: "custom", name: "マイテーマ" };
+  const resolved = resolveRehydratedTheme(savedCustom, true);
+
+  expect(resolved.id).toBe("custom");
+  expect(resolved.name).toBe("マイテーマ");
+  expect(resolved.msgOut).toBe(FACTORY_TELEGRAM_NIGHT.msgOut);
+});
