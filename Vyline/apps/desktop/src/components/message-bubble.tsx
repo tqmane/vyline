@@ -1973,19 +1973,12 @@ export const MessageBubble = memo(
 
     const formatReaderTime = (ts: number) => {
       const date = new Date(ts);
-      const now = new Date();
-      const sameDay =
-        date.getFullYear() === now.getFullYear() &&
-        date.getMonth() === now.getMonth() &&
-        date.getDate() === now.getDate();
-      return sameDay
-        ? formatTime(ts)
-        : date.toLocaleString("ja-JP", {
-            month: "numeric",
-            day: "numeric",
-            hour: "2-digit",
-            minute: "2-digit",
-          });
+      const yy = String(date.getFullYear()).slice(-2);
+      const mm = String(date.getMonth() + 1).padStart(2, "0");
+      const dd = String(date.getDate()).padStart(2, "0");
+      const hh = String(date.getHours()).padStart(2, "0");
+      const min = String(date.getMinutes()).padStart(2, "0");
+      return `${yy}.${mm}.${dd} ${hh}:${min}`;
     };
 
     const readerList = showReaders && (
