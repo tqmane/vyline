@@ -37,6 +37,7 @@ import {
   IconTag,
   IconPhoto,
   IconPaperclip,
+  IconUsers,
 } from "@/components/icons";
 import { isExternalFileDrag, hasVisualMediaFiles } from "@/lib/fileDrop";
 import { AgentIActionDialog } from "@/components/agent-i-action-dialog";
@@ -745,7 +746,7 @@ function ChatAreaBase({
             <Avatar
               glyph={privacy.avatars ? "•" : chat.avatar}
               color={chat.color}
-              size={32}
+              size={36}
               online={chat.online}
               imageUrl={privacy.avatars ? undefined : chat.avatarUrl}
               icon={!privacy.avatars && chat.isSelf ? <IconMemo size={22} /> : undefined}
@@ -796,12 +797,19 @@ function ChatAreaBase({
             />
           </HeaderButton>
           <HeaderButton
-            className="max-sm:hidden"
             label="検索"
             active={search.open}
             onClick={search.open ? searchController.close : searchController.open}
           >
             <IconSearch size={19} />
+          </HeaderButton>
+          <HeaderButton
+            className="max-md:hidden"
+            label={profileOpen ? "プロフィール・メンバーを閉じる" : "プロフィール・メンバーを開く"}
+            active={profileOpen}
+            onClick={() => updateProfileDrawer(!profileOpen)}
+          >
+            <IconUsers size={19} />
           </HeaderButton>
           <HeaderButton
             label="メニュー"
