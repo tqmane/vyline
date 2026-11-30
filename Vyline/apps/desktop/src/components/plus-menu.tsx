@@ -1,7 +1,8 @@
 import { AlbumModal } from "./album-modal";
 import { GroupInviteReject } from "./group-invite-reject";
 import { requestControllerConfirm } from "@/ui/controller-dialog";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { api } from "@/api/client";
 import { useStore } from "@/lib/store";
 import { mapMember } from "@/lib/mappers";
@@ -886,9 +887,42 @@ function PollModal({
 
 // ── メイン: 「+」ボタンとメニュー ───────────────────────────
 
-export function PlusMenu({ chatId, embedded = false }: { chatId: string; embedded?: boolean }) {
+type ComposerAccessoryItem = {
+  key: string;
+  label: string;
+  icon: React.ReactNode;
+  onClick: () => void;
+  active?: boolean;
+};
+
+export function PlusMenu({
+  chatId,
+  embedded = false,
+  accessoryItems = [],
+}: {
+  chatId: string;
+  embedded?: boolean;
+  accessoryItems?: ComposerAccessoryItem[];
+}) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [menuPosition, setMenuPosition] = useState<{
+    left: number;
+    bottom: number;
+    maxHeight: number;
+  } | null>(null);
+
+  const updateMenuPosition = useCallback(() => {
+    const rect = triggerRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const width = 208;
+    setMenuPosition({
+      left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)),
+      bottom: Math.max(8, window.innerHeight - rect.top + 8),
+      maxHeight: Math.max(120, Math.min(window.innerHeight * 0.7, rect.top - 16)),
+    });
+  }, []);
   const accountId = useStore((s) => s.accountId);
   const chat = useStore((s) => s.chats.find((c) => c.id === chatId));
   const [open, setOpen] = useState(false);
@@ -897,7 +931,8 @@ export function PlusMenu({ chatId, embedded = false }: { chatId: string; embedde
   useEffect(() => {
     if (!open) return;
     const closeOutside = (event: PointerEvent) => {
-      if (!wrapRef.current?.contains(event.target as Node)) setOpen(false);
+      const target = event.target as Node;
+      if (!wrapRef.current?.contains(target) && !menuRef.current?.contains(target)) setOpen(false);
     };
     const closeWithEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
@@ -911,6 +946,19 @@ export function PlusMenu({ chatId, embedded = false }: { chatId: string; embedde
       document.removeEventListener("keydown", closeWithEscape);
     };
   }, [open]);
+
+  useEffect(() => {
+    if (!open || embedded) return;
+    updateMenuPosition();
+    const frame = requestAnimationFrame(() => {
+      menuRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    });
+    window.addEventListener("resize", updateMenuPosition);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("resize", updateMenuPosition);
+    };
+  }, [embedded, open, updateMenuPosition]);
 
   const items: {
     key: "schedule" | "ladder" | "poll" | "note" | "album" | "reject";
@@ -937,26 +985,62 @@ export function PlusMenu({ chatId, embedded = false }: { chatId: string; embedde
               "flex h-8 w-8 items-center justify-center rounded-full text-lg text-[var(--vy-text-dim)] transition-transform duration-200 hover:bg-[var(--vy-surface-2)] hover:text-[var(--vy-text)]",
               open && "rotate-45 text-[var(--vy-accent)]",
             )}
-            onClick={() => setOpen((p) => !p)}
+            onClick={() => {
+              if (!open) updateMenuPosition();
+              setOpen((p) => !p);
+            }}
             aria-label="メニューを開く"
             aria-expanded={open}
           >
             ＋
           </button>
         )}
-        {(open || embedded) && (
-          <div
-            className={cn(
-              "vy-plus-menu overflow-hidden rounded-xl border border-[var(--vy-border)] bg-[var(--vy-surface)]",
-              embedded
-                ? "relative w-full"
-                : "absolute bottom-full left-0 z-[70] mb-2 w-52 shadow-xl",
+        {(() => {
+          const menu = (open || embedded) ? (
+            <div
+              ref={menuRef}
+              className={cn(
+                "vy-plus-menu max-h-[70dvh] overflow-x-hidden overflow-y-auto rounded-xl border border-[var(--vy-border)] bg-[var(--vy-surface)]",
+                embedded
+                  ? "relative w-full"
+                  : "fixed z-[70] w-52 shadow-xl",
+              )}
+              role="group"
+              aria-label="作成メニュー"
+              data-native-tools="true"
+              style={embedded
+                ? { animation: "vy-pop 0.16s ease-out" }
+                : {
+                    animation: "vy-pop 0.16s ease-out",
+                    left: menuPosition?.left ?? 8,
+                    bottom: menuPosition?.bottom ?? 8,
+                    maxHeight: menuPosition?.maxHeight ?? "70dvh",
+                  }}
+            >
+            {accessoryItems.length > 0 && (
+              <>
+                {accessoryItems.map((item) => (
+                  <button
+                    key={item.key}
+                    data-native-symbol={item.key}
+                    type="button"
+                    className="flex min-h-11 w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-[var(--vy-text)] hover:bg-[var(--vy-surface-2)]"
+                    onClick={() => {
+                      triggerRef.current?.focus();
+                      setOpen(false);
+                      item.onClick();
+                    }}
+                  >
+                    <span className={cn("flex h-5 w-5 items-center justify-center", item.active && "text-[var(--vy-accent)]")}>{item.icon}</span>
+                    {item.label}
+                    {item.active && (
+                      <span className="ml-auto text-[10px] font-semibold text-[var(--vy-accent)]">ON</span>
+                    )}
+                  </button>
+                ))}
+                <div className="my-1 border-t border-[var(--vy-border)]" aria-hidden />
+              </>
             )}
-            role="group"
-            aria-label="作成メニュー"
-            data-native-tools="true"
-            style={{ animation: "vy-pop 0.16s ease-out" }}
-          >
             {items.map((item) => (
               <button
                 key={item.key}
@@ -985,8 +1069,10 @@ export function PlusMenu({ chatId, embedded = false }: { chatId: string; embedde
                 ログイン後に利用できます。
               </p>
             )}
-          </div>
-        )}
+            </div>
+          ) : null;
+          return embedded ? menu : menu ? createPortal(menu, document.body) : null;
+        })()}
       </div>
       {mode === "reject" && accountId && <GroupInviteReject accountId={accountId} chatId={chatId} onClose={() => setMode(null)} />}
       {mode === "schedule" && accountId && (

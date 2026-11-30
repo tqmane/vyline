@@ -16,9 +16,15 @@ export function PrDemoPage() {
 
   useEffect(() => {
     const params = new URLSearchParams(location.search);
+    const backendDemo = params.get("backendDemo") === "1";
+    const demoCall = params.get("call");
     useStore.setState({
       demoMode: true,
-      accountId: null,
+      accountId: backendDemo ? "demo-account" : null,
+      callRequest:
+        backendDemo && (demoCall === "voice" || demoCall === "video")
+          ? { to: "demo-chat-team", kind: demoCall }
+          : null,
       screen: "chat",
       activeChatId: "demo-chat-team",
       chats: demoChats,
@@ -38,6 +44,7 @@ export function PrDemoPage() {
       useStore.setState({
         demoMode: false,
         accountId: null,
+        callRequest: null,
         activeChatId: null,
         chats: [],
         messages: [],

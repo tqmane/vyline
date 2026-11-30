@@ -1556,26 +1556,29 @@ export const MessageBubble = memo(
           ...Object.keys(message.readByAt ?? {}),
         ]).size;
         const count = Math.max(knownReaderCount, message.readCount ?? 0);
+        if (count === 0) return null;
+        return <span className="flex items-center gap-1 opacity-80">{`既読 ${count}`}</span>;
+      }
+      if (!isMe) return null;
+      if (!message.read) {
         return (
-          <span className="flex items-center gap-1">
-            <span style={{ color: "var(--vy-accent)" }}>{`既読 ${count}`}</span>
+          <span className="inline-flex opacity-70">
+            <span className="sr-only">送信済み</span>
+            <IconCheck size={12} aria-hidden />
           </span>
         );
       }
-      if (!isMe) return null;
-      if (!message.read) return <span className="opacity-60">送信済み</span>;
-      return <span style={{ color: "var(--vy-accent)" }}>既読</span>;
+      return (
+        <span className="inline-flex items-center opacity-85">
+          <span className="sr-only">既読</span>
+          <IconCheck size={12} aria-hidden />
+          <IconCheck size={12} aria-hidden className="-ml-2" />
+        </span>
+      );
     })();
 
     const readers = messageReaders(message, chat, streamerMode);
     const reactionGroups = groupReactions(message.reactions ?? [], self?.mid);
-
-    const canReaderList =
-      chat.type === "group" &&
-      settings.showReaderList &&
-      !isRevoked &&
-      message.status !== "sending" &&
-      !message.id.startsWith("pending_");
 
     const actionOverlays = <>
       {localDeleteOpen && createPortal(
@@ -1771,11 +1774,18 @@ export const MessageBubble = memo(
       );
     }
 
+    const metaInsideBubble =
+      !isRevoked &&
+      !["sticker", "emoji", "image", "video", "flex", "rich", "location", "file", "contact"].includes(message.kind);
+
     const metaLine = !isRevoked && (
       <div
         className={cn(
-          "mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 px-1 text-[0.7rem] text-[var(--vy-text-dim)]",
-          isMe ? "flex-row-reverse" : "flex-row",
+          "vy-message-meta flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[0.7rem]",
+          metaInsideBubble
+            ? "mt-1 w-full flex-row justify-end text-current opacity-70"
+            : "mt-1 px-1 text-[var(--vy-text-dim)]",
+          !metaInsideBubble && (isMe ? "flex-row-reverse" : "flex-row"),
         )}
       >
         <time>{formatTime(message.createdAt)}</time>
@@ -1806,30 +1816,11 @@ export const MessageBubble = memo(
             )}
           </span>
         )}
-        {canReaderList && (
-          <button
-            type="button"
-            data-vy-native-touch="true"
-            onClick={(event) => {
-              event.stopPropagation();
-              toggleReadersPanel(chat.id, message.id);
-            }}
-            className="flex shrink-0 items-center gap-0.5 transition-colors hover:text-[var(--vy-text)]"
-            aria-expanded={showReaders}
-            aria-busy={readersLoading}
-          >
-            {readersLoading ? "既読者を確認中…" : "既読者"}
-            <IconChevron
-              size={12}
-              className={cn("transition-transform", showReaders && "rotate-90")}
-            />
-          </button>
-        )}
       </div>
     );
 
     const readerList = showReaders && (
-      <div className="vy-fade-in mt-1 flex flex-wrap gap-1.5 px-1">
+      <div className="vy-fade-in mt-1 flex min-w-36 flex-col gap-0.5 px-1">
         {readers.length > 0 ? (
           readers.map((r) => {
             const mem = chat.members?.find((m) => m.id === r.id);
@@ -1847,16 +1838,25 @@ export const MessageBubble = memo(
                     ? `${r.name}・${new Date(r.readAt).toLocaleString("ja-JP")}`
                     : r.name
                 }
-                className="flex items-center gap-1 rounded-full bg-[var(--vy-surface-2)] px-2 py-0.5 text-[0.7rem] text-[var(--vy-text-dim)] transition-colors hover:bg-[color-mix(in_oklab,var(--vy-accent)_20%,var(--vy-surface-2))] hover:text-[var(--vy-text)] focus-visible:ring-2 focus-visible:ring-[var(--vy-accent)] focus-visible:outline-none"
+                className="flex items-center gap-2 rounded-md px-1 py-0.5 text-xs text-[var(--vy-text)] transition-colors hover:bg-[var(--vy-surface-2)] focus-visible:ring-2 focus-visible:ring-[var(--vy-accent)] focus-visible:outline-none"
               >
                 <Avatar
                   glyph={memberGlyph(mem?.avatar ?? "•", streamerMode)}
                   color={mem?.color ?? "#888"}
-                  size={16}
+                  size={20}
                   imageUrl={streamerMode ? undefined : mem?.avatarUrl}
                 />
-                <span>{r.name}</span>
-                {r.readAt != null && <span className="opacity-70">{formatTime(r.readAt)}</span>}
+                <span className="min-w-0 flex-1 truncate text-left">{r.name}</span>
+                {r.readAt != null && (
+                  <span className="shrink-0 text-[0.68rem] text-[var(--vy-text-dim)]">
+                    {new Date(r.readAt).toLocaleString("ja-JP", {
+                      month: "numeric",
+                      day: "numeric",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
+                  </span>
+                )}
               </button>
             );
           })
@@ -2250,7 +2250,7 @@ export const MessageBubble = memo(
               ? "max-w-full"
               : message.kind === "flex" || message.kind === "rich"
                 ? "max-w-[min(100%,360px)]"
-                : "max-w-[74%]",
+                : "max-w-[min(82%,306px)] md:max-w-[min(64%,370px)] xl:max-w-[min(58%,560px)]",
             isMe ? "items-end" : "items-start",
           )}
           style={{
@@ -2636,11 +2636,12 @@ export const MessageBubble = memo(
                 </div>
               )}
               <MessageLinkPreviews message={message} text={showOriginal && message.originalText ? message.originalText : message.text ?? ""} allowFetch={!isRevoked && message.kind === "text"} />
+              {metaInsideBubble ? metaLine : null}
             </div>
             );
           })()}
 
-          {metaLine}
+          {!metaInsideBubble && metaLine}
           {readerList}
           {reactionGroups.length > 0 && !isRevoked && (
             <>

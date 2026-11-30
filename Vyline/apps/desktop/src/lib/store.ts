@@ -6,7 +6,7 @@ import {
   type Chat as LineChat,
   type Message as LineMessage,
 } from "@vyline/types";
-import { THEME_PRESETS } from "@vyline/themes";
+import { THEME_PRESETS, resolveRehydratedTheme, themeColorsEqual } from "./classicThemePresets.js";
 import type {
   Chat,
   ChatSort,
@@ -599,6 +599,8 @@ type State = {
   chatPaneSizes: number[];
   focusedChatPane: number;
   theme: VyTheme;
+  /** 0/未設定: 旧Telegram Night配色の一度きり移行が未実施。 */
+  classicThemeMigrationVersion: number;
   settings: Settings;
   chats: Chat[];
   messages: Message[];
@@ -942,6 +944,7 @@ export const useStore = create<State>()(
       chatPaneSizes: [],
       focusedChatPane: 0,
       theme: THEME_PRESETS[0]!,
+      classicThemeMigrationVersion: 0,
       settings: {
         ...NONCALL_SETTINGS_DEFAULTS,
         animationMode: "vyline",
@@ -2797,9 +2800,15 @@ export const useStore = create<State>()(
 
       setTheme: (t) => set({ theme: { ...t } }),
       updateThemeField: (field, value) =>
-        set((st) => ({
-          theme: { ...st.theme, [field]: value, id: "custom", name: "カスタム" },
-        })),
+        set((st) => {
+          const next = { ...st.theme, [field]: value };
+          const preset = THEME_PRESETS.find((p) => themeColorsEqual(p, next));
+          return {
+            theme: preset
+              ? { ...next, id: preset.id, name: preset.name }
+              : { ...next, id: "custom", name: "カスタム" },
+          };
+        }),
       updateSetting: (k, v) => {
         if (Object.prototype.hasOwnProperty.call(BETA_FEATURES, k) && v === true && !hasBetaFeatureConsent(betaFeatureIdForSetting(k))) return;
         if (Object.prototype.hasOwnProperty.call(NONCALL_SETTINGS_DEFAULTS, k) && k !== "linkPreviewMaxUrls" && typeof v !== "boolean") return;
@@ -4042,6 +4051,7 @@ export const useStore = create<State>()(
       name: "vyline:store",
       partialize: (s) => ({
         theme: s.theme,
+        classicThemeMigrationVersion: s.classicThemeMigrationVersion,
         settings: s.settings,
         sidebarWidth: s.sidebarWidth,
         customOrder: s.customOrder,
@@ -4090,16 +4100,12 @@ export const useStore = create<State>()(
         const unseen = state.seenUpdateVersion !== UPDATE_NOTES.version;
         state.showUpdateNote = unseen;
         if (state.theme) {
-          const match =
-            THEME_PRESETS.find((p) => p.id === state.theme.id) ??
-            THEME_PRESETS.find(
-              (p) =>
-                p.accent === state.theme.accent &&
-                p.bg === state.theme.bg &&
-                p.msgOut === state.theme.msgOut,
-            );
-          if (match) state.theme = { ...match, ...state.theme, id: match.id, name: match.name };
+          state.theme = resolveRehydratedTheme(
+            state.theme,
+            state.classicThemeMigrationVersion !== 1,
+          );
         }
+        state.classicThemeMigrationVersion = 1;
         if (unseen) {
           state.screen = "home";
         } else {
