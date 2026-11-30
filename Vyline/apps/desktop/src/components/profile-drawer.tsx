@@ -1,6 +1,11 @@
 import { useProfileController } from "@/hooks/useProfileController";
-import { useEffect, useRef, useState } from "react";
-import { displayName, type Chat } from "@/lib/store";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { displayName, formatTime, useStore, type Chat } from "@/lib/store";
+import { useBackNavigation } from "@/hooks/useBackNavigation";
+import { IconPaperclip } from "@/components/icons";
+import { previewUrlsForText } from "@/lib/messageUrls";
+import { hideBrokenMedia } from "@/utils/lineMedia";
+import { cn } from "@/lib/utils";
 import { api } from "@/api/client";
 import { Avatar } from "@/components/vy-ui";
 import { PremiumBadge } from "@/components/premium-badge";
@@ -26,10 +31,55 @@ import { AlbumModal } from "./album-modal";
 import { lineAvatarUrl } from "@/utils/lineMedia";
 import { maskPrivacyText } from "@/lib/settingsPreferences";
 
+type DrawerTab = "overview" | "media" | "files" | "links";
+
 export function ProfileDrawer({ chat }: { chat: Chat }) {
   const [albumOpen, setAlbumOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<DrawerTab>("overview");
+  const [sharedZoomIdx, setSharedZoomIdx] = useState<number | null>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const allMessages = useStore((s) => s.messages);
+  const scrollToMessage = useStore((s) => s.scrollToMessage);
   const { setProfileDrawer, openChat, openMemberProfile, streamerMode, settings, accountId, selfPremium, editing, setEditing, nameInput, setNameInput, rich, busy, actionMsg, setActionMsg, membersLoading, isBlocked, verifyBusy, verifyMsg, commonGroups, agentPrompt, setAgentPrompt, name, backgroundUrl, showBackground, handleTalk, placeCall, saveName, leaveOrBlock, conversationText, exportConversation, verifyBlockStatus, friendship, zoomImage, setZoomImage, privacy, canEditName } = useProfileController(chat, undefined, albumOpen);
+
+  useBackNavigation(typeof window !== "undefined" && window.innerWidth < 1280, () => setProfileDrawer(false));
+
+  useEffect(() => {
+    setActiveTab("overview");
+    setSharedZoomIdx(null);
+  }, [chat.id]);
+
+  const chatMessages = useMemo(
+    () =>
+      allMessages.filter(
+        (m) => m.chatId === chat.id && !m.messageState.startsWith("revoked"),
+      ),
+    [allMessages, chat.id],
+  );
+
+  const sharedMedia = useMemo(
+    () =>
+      chatMessages
+        .filter((m) => (m.kind === "image" || m.kind === "video") && Boolean(m.imageSrc))
+        .reverse(),
+    [chatMessages],
+  );
+
+  const sharedFiles = useMemo(
+    () => chatMessages.filter((m) => m.kind === "file" && Boolean(m.file)).reverse(),
+    [chatMessages],
+  );
+
+  const sharedLinks = useMemo(() => {
+    const out: Array<{ messageId: string; url: string; text: string; createdAt: number }> = [];
+    for (const m of [...chatMessages].reverse()) {
+      if (!m.text) continue;
+      for (const url of previewUrlsForText(m.text, 8)) {
+        out.push({ messageId: m.id, url, text: m.text, createdAt: m.createdAt });
+      }
+    }
+    return out;
+  }, [chatMessages]);
 
   useEffect(() => {
     if (editing) nameInputRef.current?.focus();
@@ -45,7 +95,7 @@ export function ProfileDrawer({ chat }: { chat: Chat }) {
       />
       <aside className="vy-drawer-in vy-profile-drawer z-40 flex w-[min(360px,88vw)] flex-col border-l border-[var(--vy-border)] bg-[var(--vy-surface)] xl:z-0 xl:w-[340px]">
         <div className="flex items-center justify-between px-4 py-3">
-          <span className="text-sm font-semibold">プロフィール</span>
+          <span className="text-sm font-semibold">トーク情報</span>
           <button
             type="button"
             onClick={() => setProfileDrawer(false)}
@@ -56,6 +106,149 @@ export function ProfileDrawer({ chat }: { chat: Chat }) {
           </button>
         </div>
 
+        <div
+          role="tablist"
+          aria-label="トーク情報タブ"
+          className="mx-4 mb-3 grid grid-cols-4 gap-1 rounded-xl bg-[var(--vy-surface-2)] p-1 text-xs"
+        >
+          {(
+            [
+              { key: "overview", label: "概要" },
+              { key: "media", label: `写真${sharedMedia.length ? ` ${sharedMedia.length}` : ""}` },
+              { key: "files", label: `ファイル${sharedFiles.length ? ` ${sharedFiles.length}` : ""}` },
+              { key: "links", label: `リンク${sharedLinks.length ? ` ${sharedLinks.length}` : ""}` },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tab.key}
+              onClick={() => setActiveTab(tab.key)}
+              className={cn(
+                "truncate rounded-lg px-1.5 py-1.5 font-medium transition-colors",
+                activeTab === tab.key
+                  ? "bg-[var(--vy-accent)] text-[var(--vy-accent-contrast)] shadow-sm"
+                  : "text-[var(--vy-text-dim)] hover:text-[var(--vy-text)]",
+              )}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {activeTab === "media" ? (
+          <div className="vy-scroll flex-1 overflow-y-auto px-4 pb-6">
+            {sharedMedia.length === 0 ? (
+              <p className="py-12 text-center text-xs text-[var(--vy-text-dim)]">
+                このトークに読み込まれた写真・動画はありません
+              </p>
+            ) : (
+              <div className="grid grid-cols-3 gap-1.5">
+                {sharedMedia.map((item, idx) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setSharedZoomIdx(idx)}
+                    aria-label={item.kind === "video" ? "動画を拡大" : "写真を拡大"}
+                    className="group relative aspect-square overflow-hidden rounded-lg border border-[var(--vy-border)] bg-[var(--vy-surface-2)]"
+                  >
+                    <img
+                      src={item.imageSrc}
+                      alt=""
+                      loading="lazy"
+                      onError={hideBrokenMedia}
+                      className="h-full w-full object-cover transition-transform group-hover:scale-105"
+                    />
+                    {item.kind === "video" && (
+                      <span className="absolute bottom-1 right-1 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white">
+                        動画
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : activeTab === "files" ? (
+          <div className="vy-scroll flex-1 overflow-y-auto px-4 pb-6">
+            {sharedFiles.length === 0 ? (
+              <p className="py-12 text-center text-xs text-[var(--vy-text-dim)]">
+                このトークに読み込まれたファイルはありません
+              </p>
+            ) : (
+              <div className="space-y-1.5">
+                {sharedFiles.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      scrollToMessage(item.id);
+                      if (window.innerWidth < 1280) setProfileDrawer(false);
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl border border-[var(--vy-border)] bg-[var(--vy-surface-2)]/60 p-2.5 text-left transition-colors hover:bg-[var(--vy-surface-2)]"
+                  >
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--vy-accent)]/15 text-[var(--vy-accent)]">
+                      <IconPaperclip size={17} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-xs font-semibold text-[var(--vy-text)]">
+                        {maskPrivacyText(item.file?.name || "ファイル", settings)}
+                      </span>
+                      <span className="block text-[0.68rem] text-[var(--vy-text-dim)]">
+                        {item.file?.size != null
+                          ? item.file.size > 1024 * 1024
+                            ? `${(item.file.size / 1024 / 1024).toFixed(1)} MB`
+                            : `${Math.max(1, Math.round(item.file.size / 1024))} KB`
+                          : ""}{" "}
+                        · {formatTime(item.createdAt)}
+                      </span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : activeTab === "links" ? (
+          <div className="vy-scroll flex-1 overflow-y-auto px-4 pb-6">
+            {sharedLinks.length === 0 ? (
+              <p className="py-12 text-center text-xs text-[var(--vy-text-dim)]">
+                このトークに読み込まれたリンクはありません
+              </p>
+            ) : (
+              <div className="space-y-1.5">
+                {sharedLinks.map((entry, idx) => (
+                  <div
+                    key={`${entry.messageId}-${idx}`}
+                    className="rounded-xl border border-[var(--vy-border)] bg-[var(--vy-surface-2)]/60 p-2.5"
+                  >
+                    <a
+                      href={entry.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="block truncate text-xs font-medium text-[var(--vy-accent)] hover:underline"
+                    >
+                      {maskPrivacyText(entry.url, settings)}
+                    </a>
+                    <div className="mt-1 flex items-center justify-between gap-2 text-[0.68rem] text-[var(--vy-text-dim)]">
+                      <span className="truncate">{maskPrivacyText(entry.text, settings)}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          scrollToMessage(entry.messageId);
+                          if (window.innerWidth < 1280) setProfileDrawer(false);
+                        }}
+                        className="shrink-0 font-medium text-[var(--vy-text)] hover:text-[var(--vy-accent)]"
+                      >
+                        移動
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
         <div className="vy-scroll flex-1 overflow-y-auto px-5 pb-6">
           <div className="overflow-hidden rounded-2xl border border-[var(--vy-border)]">
             <button type="button" aria-label="背景を拡大" disabled={!showBackground} onClick={() => setZoomImage(backgroundUrl ?? null)}
@@ -338,7 +531,24 @@ export function ProfileDrawer({ chat }: { chat: Chat }) {
           )}
           {!privacy.names && actionMsg && <p className="mt-2 text-xs text-[var(--vy-text-dim)]">{maskPrivacyText(actionMsg, settings)}</p>}
         </div>
+        )}
       </aside>
+      {sharedZoomIdx !== null && sharedMedia[sharedZoomIdx]?.imageSrc && (
+        <MediaLightbox
+          src={sharedMedia[sharedZoomIdx]!.imageSrc!}
+          kind={sharedMedia[sharedZoomIdx]!.kind === "video" ? "video" : "image"}
+          position={`${sharedZoomIdx + 1} / ${sharedMedia.length}`}
+          onPrevious={
+            sharedZoomIdx > 0 ? () => setSharedZoomIdx((i) => (i !== null && i > 0 ? i - 1 : i)) : undefined
+          }
+          onNext={
+            sharedZoomIdx < sharedMedia.length - 1
+              ? () => setSharedZoomIdx((i) => (i !== null && i < sharedMedia.length - 1 ? i + 1 : i))
+              : undefined
+          }
+          onClose={() => setSharedZoomIdx(null)}
+        />
+      )}
       {albumOpen && accountId && <AlbumModal accountId={accountId} chatId={chat.id} onClose={() => setAlbumOpen(false)} />}
       {zoomImage && !privacy.avatars && <MediaLightbox src={lineAvatarUrl(zoomImage) ?? ""} alt="プロフィール画像" onClose={() => setZoomImage(null)} />}
       {agentPrompt && !privacy.names && maskPrivacyText(agentPrompt, settings) === agentPrompt && (
