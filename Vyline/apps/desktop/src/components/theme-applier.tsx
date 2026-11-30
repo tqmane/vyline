@@ -14,7 +14,6 @@ export function ThemeApplier() {
   useLayoutEffect(() => {
     const r = document.documentElement;
     r.dataset.uiMode = mode;
-    r.dataset.vyThemeId = theme.id;
     r.dataset.appearance = dark ? "dark" : "light";
     r.style.colorScheme = mode === "legacy" ? "" : dark ? "dark" : "light";
     const map: Record<string, string> = {

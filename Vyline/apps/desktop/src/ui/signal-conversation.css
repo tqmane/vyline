@@ -11,26 +11,6 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-/* Signal Desktop reference palette, applied only to the built-in Telegram Night
- * preset. Custom Vyline themes keep their own CSS variables. */
-html[data-ui-mode="legacy"][data-vy-theme-id="telegram-night"] {
-  --vy-bg: #121212 !important;
-  --vy-surface: #1b1b1b !important;
-  --vy-surface-2: #262626 !important;
-  --vy-sidebar: #1b1b1b !important;
-  --vy-text: #f6f6f6 !important;
-  --vy-text-dim: #a3a3a3 !important;
-  --vy-accent: #2c6bed !important;
-  --vy-border: rgba(255, 255, 255, 0.08) !important;
-  --vy-msg-in: #262626 !important;
-  --vy-msg-out: #2c6bed !important;
-  --vy-msg-in-text: #f6f6f6 !important;
-  --vy-msg-out-text: #ffffff !important;
-  --vy-radius: 1.125rem !important;
-  --vy-message-radius: 1.125rem !important;
-  --vy-chat-bg: #121212 !important;
-}
-
 /* --- Signal-informed Classic polish ---
    Neutral surfaces, compact control heights, and restrained selected states. */
 html[data-ui-mode="legacy"] .vy-sidebar {
