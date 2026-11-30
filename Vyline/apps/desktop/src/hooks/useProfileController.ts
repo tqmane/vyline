@@ -74,7 +74,7 @@ type RichInfo = {
   userType?: number;
 };
 
-export function useProfileController(chat: Chat, confirm: (message: string) => boolean | Promise<boolean> = defaultConfirm) {
+export function useProfileController(chat: Chat, confirm: (message: string) => boolean | Promise<boolean> = defaultConfirm, escapeSuppressed = false) {
   const setProfileDrawer = useStore((s) => s.setProfileDrawer);
   const openChat = useStore((s) => s.openChat);
   const openDirectChatWith = useStore((s) => s.openDirectChatWith);
@@ -182,11 +182,11 @@ export function useProfileController(chat: Chat, confirm: (message: string) => b
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape" && !zoomImage) setProfileDrawer(false);
+      if (e.key === "Escape" && !editing && !zoomImage && !escapeSuppressed) setProfileDrawer(false);
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [setProfileDrawer, zoomImage]);
+  }, [editing, escapeSuppressed, setProfileDrawer, zoomImage]);
 
   useEffect(() => {
     if (!accountId || (streamerMode && privacy.avatars && privacy.urls) || chat.isSelf) return;
