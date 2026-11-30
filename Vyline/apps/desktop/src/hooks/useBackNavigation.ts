@@ -64,8 +64,7 @@ export function useBackNavigation(active: boolean, onBack: () => void) {
         try {
           const cur = window.history.state as { vyBackId?: string } | null;
           if (cur?.vyBackId === id) {
-            const nextState = { ...cur };
-            delete nextState.vyBackId;
+            const { vyBackId: _removed, ...nextState } = cur;
             window.history.replaceState(nextState, "");
           }
         } catch {
