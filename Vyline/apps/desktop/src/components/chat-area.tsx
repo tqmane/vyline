@@ -803,7 +803,13 @@ function ChatAreaBase({
           >
             <IconSearch size={19} />
           </HeaderButton>
-          <HeaderButton label="メニュー" onClick={() => updateProfileDrawer(!profileOpen)}>
+          <HeaderButton
+            label="メニュー"
+            onClick={(event) => {
+              const rect = event.currentTarget.getBoundingClientRect();
+              setPanel({ x: rect.right - 224, y: rect.bottom + 8 });
+            }}
+          >
             <IconMore size={19} />
           </HeaderButton>
         </header>
@@ -1222,7 +1228,7 @@ function HeaderButton({
 }: {
   children: React.ReactNode;
   label: string;
-  onClick?: () => void;
+  onClick?: (event: React.MouseEvent<HTMLButtonElement>) => void;
   active?: boolean;
   disabled?: boolean;
   busy?: boolean;
