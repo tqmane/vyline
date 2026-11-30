@@ -9,7 +9,7 @@ import {
   type UIEvent,
   type DragEvent,
 } from "react";
-import { useStore, displayName, type Message } from "@/lib/store";
+import { useStore, displayName, formatTime, type Message } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { useVirtualList, type VirtualRow } from "@/hooks/useVirtualList";
 import { useGroupCallStatus } from "@/hooks/useGroupCallStatus";
@@ -38,7 +38,13 @@ import {
   IconPhoto,
   IconPaperclip,
   IconUsers,
+  IconAtSign,
+  IconCopy,
+  IconDownload,
 } from "@/components/icons";
+import { useBackNavigation } from "@/hooks/useBackNavigation";
+import { copyText, downloadUrl } from "@/utils/clipboard";
+import { mediaDownloadName } from "@/utils/mediaDownloadName";
 import { isExternalFileDrag, hasVisualMediaFiles } from "@/lib/fileDrop";
 import { AgentIActionDialog } from "@/components/agent-i-action-dialog";
 import { isNearScrollBottom } from "@/lib/chatScroll";
@@ -162,6 +168,50 @@ function ChatAreaBase({
   const dragDepthRef = useRef(0);
   const [fileDragActive, setFileDragActive] = useState(false);
   const [dropZone, setDropZone] = useState<"media" | "file">("media");
+  const [floatingDate, setFloatingDate] = useState<string | null>(null);
+  const floatingDateTimerRef = useRef<number | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const lastSelectedIdRef = useRef<string | null>(null);
+  const [mentionCursor, setMentionCursor] = useState(0);
+  const selectionMode = selectedIds.length > 0;
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const selfMid = useStore((s) => s.self?.mid);
+
+  const clearSelection = useCallback(() => {
+    setSelectedIds([]);
+    lastSelectedIdRef.current = null;
+  }, []);
+
+  useBackNavigation(selectionMode && isFocusedPane, clearSelection);
+
+  useEffect(() => {
+    clearSelection();
+    setMentionCursor(0);
+    setFloatingDate(null);
+  }, [activeChatId, clearSelection]);
+
+  // Ctrl+F / Cmd+F でフォーカス中ペインのトーク内検索を開く
+  useEffect(() => {
+    const onOpenSearch = () => {
+      if (!isFocusedPane) return;
+      searchController.open();
+    };
+    window.addEventListener("vyline:open-chat-search", onOpenSearch);
+    return () => window.removeEventListener("vyline:open-chat-search", onOpenSearch);
+  }, [isFocusedPane, searchController]);
+
+  // Escape で複数選択モードを解除
+  useEffect(() => {
+    if (!selectionMode) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        clearSelection();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selectionMode, clearSelection]);
   const [dragHasVisualMedia, setDragHasVisualMedia] = useState(true);
 
   const chat = chats.find((c) => c.id === activeChatId) ?? null;
@@ -457,10 +507,117 @@ function ChatAreaBase({
     emitAppEvent("history:load-older", { chatMid: activeChatId });
   }, [activeChatId, olderState, releaseAutoPosition, search.window, searchController]);
 
+  const mentionMessageIds = useMemo(() => {
+    if (!selfMid) return [];
+    return displayMessages
+      .filter(
+        (m) =>
+          m.authorId !== "me" &&
+          !m.messageState.startsWith("revoked") &&
+          m.mentions?.some((mt) => mt.all || mt.mid === selfMid),
+      )
+      .map((m) => m.id);
+  }, [displayMessages, selfMid]);
+
+  const handleToggleSelect = useCallback(
+    (messageId: string, shiftKey: boolean) => {
+      setSelectedIds((prev) => {
+        if (shiftKey && lastSelectedIdRef.current) {
+          const ordered = displayMessages
+            .filter((m) => !m.messageState.startsWith("revoked"))
+            .map((m) => m.id);
+          const a = ordered.indexOf(lastSelectedIdRef.current);
+          const b = ordered.indexOf(messageId);
+          if (a !== -1 && b !== -1) {
+            const [lo, hi] = a < b ? [a, b] : [b, a];
+            const merged = new Set(prev);
+            for (let i = lo; i <= hi; i += 1) merged.add(ordered[i]!);
+            return [...merged];
+          }
+        }
+        lastSelectedIdRef.current = messageId;
+        return prev.includes(messageId)
+          ? prev.filter((id) => id !== messageId)
+          : [...prev, messageId];
+      });
+    },
+    [displayMessages],
+  );
+
+  const handleStartSelect = useCallback((messageId: string) => {
+    lastSelectedIdRef.current = messageId;
+    setSelectedIds([messageId]);
+  }, []);
+
+  const selectedMessages = useMemo(
+    () => displayMessages.filter((m) => selectedIdSet.has(m.id)),
+    [displayMessages, selectedIdSet],
+  );
+
+  const selectedMediaMessages = useMemo(
+    () =>
+      selectedMessages.filter(
+        (m) => (m.kind === "image" || m.kind === "video") && Boolean(m.imageSrc),
+      ),
+    [selectedMessages],
+  );
+
+  const copySelectedMessages = useCallback(() => {
+    if (!selectedMessages.length || !chat) return;
+    const text = selectedMessages
+      .map((m) => {
+        const who =
+          m.authorId === "me"
+            ? "自分"
+            : chat.members?.find((mem) => mem.id === m.authorId)?.name ?? chat.name;
+        const body = m.text || m.altText || `[${m.kind}]`;
+        return `${who} (${formatTime(m.createdAt)}): ${body}`;
+      })
+      .join("\n");
+    void copyText(text);
+    useStore.getState().showNotice(`${selectedMessages.length}件のメッセージをコピーしました`);
+    clearSelection();
+  }, [selectedMessages, chat, clearSelection]);
+
+  const downloadSelectedMedia = useCallback(() => {
+    selectedMediaMessages.forEach((item, idx) => {
+      if (!item.imageSrc) return;
+      const base = item.imageSrc.replace(/preview=1/, "preview=0");
+      const href = `${base}${base.includes("?") ? "&" : "?"}download=1`;
+      const filename = mediaDownloadName(
+        item.createdAt,
+        item.id,
+        item.kind === "video" ? "mp4" : "jpg",
+      );
+      if (idx === 0) downloadUrl(href, filename);
+      else window.setTimeout(() => downloadUrl(href, filename), idx * 180);
+    });
+    clearSelection();
+  }, [selectedMediaMessages, clearSelection]);
+
+  const jumpToNextMention = useCallback(() => {
+    if (!mentionMessageIds.length) return;
+    const idx = mentionCursor % mentionMessageIds.length;
+    const targetId = mentionMessageIds[mentionMessageIds.length - 1 - idx];
+    setMentionCursor((c) => (c + 1) % mentionMessageIds.length);
+    if (targetId) scrollToMessage(targetId);
+  }, [mentionCursor, mentionMessageIds, scrollToMessage]);
+
   const handleMessageScroll = useCallback(
     (event: UIEvent<HTMLDivElement>) => {
       onScroll(event);
       syncBottomButton(event.currentTarget);
+      // 手動スクロール中かつ上部日付ラベルが流れた時だけフローティング日付ピルを表示
+      const userScrolling = performance.now() - lastUserScrollIntentAtRef.current < 1_500;
+      if (userScrolling && event.currentTarget.scrollTop > 140) {
+        const firstMsgRow = visibleRows.find((r) => r.item.kind === "msg");
+        if (firstMsgRow && firstMsgRow.item.kind === "msg") {
+          const label = dayLabel(firstMsgRow.item.message.createdAt);
+          setFloatingDate(label);
+          if (floatingDateTimerRef.current) window.clearTimeout(floatingDateTimerRef.current);
+          floatingDateTimerRef.current = window.setTimeout(() => setFloatingDate(null), 1100);
+        }
+      }
       const viewport = event.currentTarget;
       nearBottomRef.current = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop < 120;
       const top = event.currentTarget.scrollTop;
@@ -482,7 +639,7 @@ function ChatAreaBase({
         requestOlderMessages();
       }
     },
-    [olderState.hasMore, olderState.loading, onScroll, requestOlderMessages, syncBottomButton],
+    [olderState.hasMore, olderState.loading, onScroll, requestOlderMessages, syncBottomButton, visibleRows],
   );
 
   useLayoutEffect(() => {
@@ -995,6 +1152,13 @@ function ChatAreaBase({
 
         {/* messages */}
         <div className="relative min-h-0 flex-1">
+          {floatingDate && (
+            <div className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center">
+              <span className="vy-fade-in rounded-full border border-[var(--vy-border)] bg-[color-mix(in_oklab,var(--vy-surface)_92%,transparent)] px-3.5 py-1 text-[0.72rem] font-medium text-[var(--vy-text)] shadow-md backdrop-blur-md">
+                {floatingDate}
+              </span>
+            </div>
+          )}
           <div
             ref={containerRef}
             style={{ overflowAnchor: "none" }}
@@ -1092,6 +1256,10 @@ function ChatAreaBase({
                       sameAuthorAsPrev={item.sameAuthorAsPrev}
                       sameAuthorAsNext={item.sameAuthorAsNext}
                       highlight={item.searching ? (item.highlight as string) : undefined}
+                      selectionMode={selectionMode}
+                      selected={selectedIdSet.has(item.message.id)}
+                      onToggleSelect={handleToggleSelect}
+                      onStartSelect={handleStartSelect}
                       onJoinGroupCall={
                         groupCall && item.message.callMeta?.group ? joinGroupCall : undefined
                       }
@@ -1103,26 +1271,82 @@ function ChatAreaBase({
               {bottomSpacer > 0 && <div style={{ height: bottomSpacer }} aria-hidden />}
             </div>
           </div>
-          {showScrollToBottom && (
-            <button
-              type="button"
-              onClick={() => scrollToLatest("smooth")}
-              aria-label="トークの一番下へ移動"
-              title="トークの一番下へ"
-              className="absolute bottom-4 right-4 z-20 flex h-11 w-11 items-center justify-center rounded-full border border-[var(--vy-border)] bg-[var(--vy-surface)] text-[var(--vy-text)] shadow-lg transition-[transform,opacity,background-color] hover:scale-105 hover:border-[var(--vy-accent)] hover:text-[var(--vy-accent)] active:scale-95 md:right-5"
-            >
-              <IconArrowDown size={21} />
-              {chat.unread > 0 && (
-                <span className="absolute -top-2 right-0 flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--vy-accent)] px-1.5 text-[0.65rem] font-bold text-[var(--vy-accent-contrast)] shadow">
-                  {chat.unread > 99 ? "99+" : chat.unread}
+          <div className="pointer-events-none absolute bottom-4 right-4 z-20 flex flex-col items-end gap-2.5 md:right-5">
+            {mentionMessageIds.length > 0 && (
+              <button
+                type="button"
+                onClick={jumpToNextMention}
+                aria-label={`自分宛てのメンションへ移動 (${mentionMessageIds.length}件)`}
+                title={`メンションへ移動 (${mentionMessageIds.length}件)`}
+                className="pointer-events-auto relative flex h-10 w-10 items-center justify-center rounded-full border border-[var(--vy-border)] bg-[var(--vy-surface)] text-[var(--vy-accent)] shadow-lg transition-[transform,background-color] hover:scale-105 hover:border-[var(--vy-accent)] active:scale-95"
+              >
+                <IconAtSign size={18} />
+                <span className="absolute -top-1.5 right-0 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--vy-accent)] px-1 text-[0.6rem] font-bold text-[var(--vy-accent-contrast)] shadow">
+                  {mentionMessageIds.length > 99 ? "99+" : mentionMessageIds.length}
                 </span>
-              )}
-            </button>
-          )}
+              </button>
+            )}
+            {showScrollToBottom && (
+              <button
+                type="button"
+                onClick={() => scrollToLatest("smooth")}
+                aria-label="トークの一番下へ移動"
+                title="トークの一番下へ"
+                className="pointer-events-auto relative flex h-11 w-11 items-center justify-center rounded-full border border-[var(--vy-border)] bg-[var(--vy-surface)] text-[var(--vy-text)] shadow-lg transition-[transform,opacity,background-color] hover:scale-105 hover:border-[var(--vy-accent)] hover:text-[var(--vy-accent)] active:scale-95"
+              >
+                <IconArrowDown size={21} />
+                {chat.unread > 0 && (
+                  <span className="absolute -top-2 right-0 flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--vy-accent)] px-1.5 text-[0.65rem] font-bold text-[var(--vy-accent-contrast)] shadow">
+                    {chat.unread > 99 ? "99+" : chat.unread}
+                  </span>
+                )}
+              </button>
+            )}
+          </div>
         </div>
 
-        {/* input */}
-        <MessageInput chatId={chat.id} />
+        {/* input or multi-select action bar */}
+        {selectionMode ? (
+          <div
+            role="toolbar"
+            aria-label="選択中メッセージの操作"
+            className="vy-fade-in flex flex-wrap items-center justify-between gap-2 border-t border-[var(--vy-border)] bg-[var(--vy-surface)] px-3 py-2.5 md:px-5"
+          >
+            <span className="text-sm font-semibold text-[var(--vy-text)] tabular-nums">
+              {selectedIds.length}件選択中
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={copySelectedMessages}
+                className="flex h-9 items-center gap-1.5 rounded-lg bg-[var(--vy-accent)] px-3.5 text-xs font-semibold text-[var(--vy-accent-contrast)] transition-opacity hover:opacity-90"
+              >
+                <IconCopy size={15} />
+                まとめてコピー
+              </button>
+              {selectedMediaMessages.length > 0 && (
+                <button
+                  type="button"
+                  onClick={downloadSelectedMedia}
+                  className="flex h-9 items-center gap-1.5 rounded-lg border border-[var(--vy-border)] bg-[var(--vy-surface-2)] px-3 text-xs font-medium text-[var(--vy-text)] hover:border-[var(--vy-accent)]"
+                >
+                  <IconDownload size={15} />
+                  メディア保存 ({selectedMediaMessages.length})
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={clearSelection}
+                className="flex h-9 items-center gap-1 rounded-lg border border-[var(--vy-border)] px-3 text-xs text-[var(--vy-text-dim)] hover:bg-[var(--vy-surface-2)] hover:text-[var(--vy-text)]"
+              >
+                <IconClose size={14} />
+                解除
+              </button>
+            </div>
+          </div>
+        ) : (
+          <MessageInput chatId={chat.id} />
+        )}
 
         {fileDragActive && canDropFiles && (
           <div data-vy-file-drop-overlay="true" className="vy-fade-in pointer-events-none absolute inset-0 z-40 flex flex-col gap-3 bg-[color-mix(in_oklab,var(--vy-bg)_72%,transparent)] p-4 backdrop-blur-sm md:p-6">

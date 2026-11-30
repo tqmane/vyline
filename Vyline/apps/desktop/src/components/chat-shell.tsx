@@ -3,6 +3,8 @@ import { useStore } from "@/lib/store";
 import { Sidebar } from "@/components/sidebar";
 import { ChatArea } from "@/components/chat-area";
 import { CallController } from "@/components/call-controller";
+import { QuickSwitcher } from "@/components/quick-switcher";
+import { useBackNavigation } from "@/hooks/useBackNavigation";
 import { cn } from "@/lib/utils";
 import { IconPanelLeft } from "@/components/icons";
 import {
@@ -206,6 +208,7 @@ function ChatShellBase() {
   const [mainRatio, setMainRatio] = useState(initialLayout.mainRatio);
   const [crossRatio, setCrossRatio] = useState(initialLayout.crossRatio);
   const [sidebarDragging, setSidebarDragging] = useState(false);
+  const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
   const [dropPreview, setDropPreview] = useState<DropPreview | null>(null);
   const [paneResize, setPaneResize] = useState<PaneResize | null>(null);
   const shellRef = useRef<HTMLDivElement>(null);
@@ -327,6 +330,45 @@ function ChatShellBase() {
     setPaneResize(null);
     setDropPreview(null);
   }, [desktopInteraction, isWideLayout]);
+
+  // モバイル・単一ペイン表示ではブラウザ戻るボタンでトーク一覧へ自然に戻す
+  useBackNavigation(!isWideLayout && Boolean(activeChatId), () => useStore.getState().closeChat());
+
+  // グローバルキーボードショートカット (Ctrl+K / Ctrl+F / Alt+↑↓)
+  useEffect(() => {
+    const onGlobalKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return;
+      const mod = event.ctrlKey || event.metaKey;
+      const key = event.key.toLowerCase();
+
+      if (mod && key === "k") {
+        event.preventDefault();
+        setQuickSwitcherOpen((prev) => !prev);
+        return;
+      }
+
+      if (mod && key === "f" && activeChatId) {
+        event.preventDefault();
+        window.dispatchEvent(new CustomEvent("vyline:open-chat-search"));
+        return;
+      }
+
+      if (event.altKey && !mod && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+        if (!chats.length) return;
+        event.preventDefault();
+        const currentIdx = chats.findIndex((c) => c.id === activeChatId);
+        const delta = event.key === "ArrowDown" ? 1 : -1;
+        const nextIdx =
+          currentIdx === -1
+            ? 0
+            : (currentIdx + delta + chats.length) % chats.length;
+        const target = chats[nextIdx];
+        if (target) useStore.getState().openChat(target.id);
+      }
+    };
+    window.addEventListener("keydown", onGlobalKeyDown);
+    return () => window.removeEventListener("keydown", onGlobalKeyDown);
+  }, [activeChatId, chats]);
 
   const hasChatDrag = (event: React.DragEvent) =>
     Array.from(event.dataTransfer.types).includes(CHAT_PANE_DRAG_TYPE);
@@ -611,6 +653,7 @@ function ChatShellBase() {
           />
         )}
       </div>
+      <QuickSwitcher open={quickSwitcherOpen} onClose={() => setQuickSwitcherOpen(false)} />
       <CallController key={accountId ?? "signed-out"} />
     </div>
   );
