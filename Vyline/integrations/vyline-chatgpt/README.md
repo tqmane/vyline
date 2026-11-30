@@ -1,13 +1,8 @@
 # Vyline ChatGPT plugin
 
-ChatGPTの **プラグイン → 追加 → Connection: Tunnel** から登録する。
-内部のtool通信はMCP SDKのStreamable HTTP。既存Vylineコンテナ内でbackendと
-OpenAI公式 `tunnel-client` を起動する。LINE操作にOpenAIの生成APIは使わない。
-
-同梱CLIはOpenAIのv0.0.14ソースを固定し、`golang.org/x/net v0.57.0`と
-OpenTelemetry SDK v1.44.0へ依存を更新してGo 1.27.1で再ビルドした
-`0.0.14-vyline.1`。公式配布バイナリの脆弱性を修正し、CLIと全toolの機能を維持する。
-依存ロックは`./tunnel-client/go.mod`と`go.sum`。GoはDockerのビルド段階だけで使用する。
+内部のtool通信はMCP SDKのStreamable HTTP（`/v1/chatgpt/mcp`）を使用する。
+LINE操作にOpenAIの生成APIは使わない。外部からアクセスする場合は、Cloudflare Access + Tunnel、
+Tailscale、または認証済みリバースプロキシ等のアクセス境界の背後に配置する。
 
 ## Dockerへの組み込み
 
@@ -15,24 +10,20 @@ OpenTelemetry SDK v1.44.0へ依存を更新してGo 1.27.1で再ビルドした
 既存Composeで別名サービス・ポート・data配置を使っている場合、その設定を維持して
 同じ変更を反映する。`down -v` やデータディレクトリの初期化は不要。
 
-1. OpenAI Platformの[Tunnels](https://platform.openai.com/settings/organization/tunnels)で
-   tunnelを用意し、使用するChatGPT workspaceに関連付ける。
-   runtime keyをリポジトリ外のファイルへ保存する。キーをチャットやCompose本文へ貼らない。
-   `VYLINE_OPENAI_TUNNEL_KEY_FILE` にそのファイルの絶対パスを設定する。
-2. 変更を含むイメージをビルドする。既存の稼働コンテナはこの段階では置き換えない。
+1. 変更を含むイメージをビルドする。既存の稼働コンテナはこの段階では置き換えない。
 
    ```sh
    docker compose -f docker-compose.yml -f Vyline/integrations/vyline-chatgpt/docker-compose.chatgpt.yml build vyline
    ```
 
-3. **既存サービスを停止してから**同じdataマウントでgrantを作成する。
+2. **既存サービスを停止してから**同じdataマウントでgrantを作成する。
    tokenファイルへの別プロセスの同時書き込みを防ぎ、再起動で認証キャッシュも更新する。
    引数なしのsetupは保存アカウントのIDと表示名だけを出す。
 
    ```sh
    docker compose stop vyline
    docker compose -f docker-compose.yml -f Vyline/integrations/vyline-chatgpt/docker-compose.chatgpt.yml run --rm --no-deps -e VYLINE_CHATGPT_ENABLED=false vyline bun Vyline/backend/src/chatgpt/setup.ts
-   docker compose -f docker-compose.yml -f Vyline/integrations/vyline-chatgpt/docker-compose.chatgpt.yml run --rm --no-deps -e VYLINE_CHATGPT_ENABLED=false vyline bun Vyline/backend/src/chatgpt/setup.ts --accounts main,second --tunnel-id tunnel_YOUR_ID --server-admin
+   docker compose -f docker-compose.yml -f Vyline/integrations/vyline-chatgpt/docker-compose.chatgpt.yml run --rm --no-deps -e VYLINE_CHATGPT_ENABLED=false vyline bun Vyline/backend/src/chatgpt/setup.ts --accounts main,second --server-admin
    docker compose -f docker-compose.yml -f Vyline/integrations/vyline-chatgpt/docker-compose.chatgpt.yml up -d --no-deps vyline
    ```
 
@@ -42,26 +33,22 @@ OpenTelemetry SDK v1.44.0へ依存を更新してGo 1.27.1で再ビルドした
    後から追加したLINEアカウントを自動許可しない。追加時は停止してsetupを再実行する。
    setupは従来のプラグイン用トークンだけを失効し、新しいトークンで置き換える。
 
-4. 起動確認:
+3. 起動確認:
 
    ```sh
    docker compose logs --tail 80 vyline
-   docker compose exec vyline tunnel-client doctor --profile-file /app/data/chatgpt/tunnel.yaml --explain
    ```
 
-   profileは`/app/data/chatgpt/tunnel.yaml`、VylineのBearerは同ディレクトリの
-   `authorization`（0600）。OpenAI runtime keyはDocker secret
-   `/run/secrets/openai-tunnel-runtime-key`。イメージには秘密情報を含めない。
-   backendの内部ポートはこのoverlayでは3000。変更した場合はprofileの接続先も合わせる。
+   VylineのBearerは `/app/data/chatgpt/authorization`（0600）に保存される。
+   イメージには秘密情報を含めない。
 
-## ChatGPTへの登録
+## MCPクライアントへの登録
 
-開発者モードを有効にしてプラグイン画面から追加し、Tunnelを選択する。
-作成したtunnel IDを指定し、read/write toolを確認する。認証はtunnel側に設定した
-アカウント限定Bearerで行う。同じtunnelを使えるworkspace利用者はそのgrantを共有するため、
-他の利用者には別tunnelと別grantを用意する。
+認証済みリバースプロキシ等経由で `/v1/chatgpt/mcp` を公開し、`Authorization: Bearer ...` ヘッダーに
+`/app/data/chatgpt/authorization` のトークンを設定して接続する。
+同じgrantを共有する利用者は同じアカウント権限を持つため、他の利用者には別grantを用意する。
 
-新しい会話でプラグインを追加し、順に実行する:
+新しい会話で接続を追加し、順に実行する:
 
 - 「アカウント一覧を確認して」
 - 「mainアカウントの友人から○○さんを探して」
@@ -136,8 +123,4 @@ bun run typecheck
 ```
 
 SDKクライアントとのHTTP接続、read/writeとアカウント境界、画像、カーソル、保存履歴を検証する。
-これらは実LINE送信・OpenAI Tunnel接続・Dockerビルドの証明ではない。実接続は上の手順で確認する。
-
-公式資料: [プラグイン接続](https://developers.openai.com/plugins/deploy/connect-chatgpt)、
-[Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)、
-[tunnel-client](https://github.com/openai/tunnel-client)。
+これらは実LINE送信・Dockerビルドの証明ではない。実接続は上の手順で確認する。
