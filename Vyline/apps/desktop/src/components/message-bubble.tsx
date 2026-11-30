@@ -1556,26 +1556,27 @@ export const MessageBubble = memo(
           ...Object.keys(message.readByAt ?? {}),
         ]).size;
         const count = Math.max(knownReaderCount, message.readCount ?? 0);
+        if (count === 0) return null;
+        return <span className="flex items-center gap-1 opacity-80">{`既読 ${count}`}</span>;
+      }
+      if (!isMe) return null;
+      if (!message.read) {
         return (
-          <span className="flex items-center gap-1">
-            <span style={{ color: "var(--vy-accent)" }}>{`既読 ${count}`}</span>
+          <span className="inline-flex opacity-70" aria-label="送信済み">
+            <IconCheck size={12} aria-hidden />
           </span>
         );
       }
-      if (!isMe) return null;
-      if (!message.read) return <span className="opacity-60">送信済み</span>;
-      return <span style={{ color: "var(--vy-accent)" }}>既読</span>;
+      return (
+        <span className="inline-flex items-center opacity-85" aria-label="既読">
+          <IconCheck size={12} aria-hidden />
+          <IconCheck size={12} aria-hidden className="-ml-2" />
+        </span>
+      );
     })();
 
     const readers = messageReaders(message, chat, streamerMode);
     const reactionGroups = groupReactions(message.reactions ?? [], self?.mid);
-
-    const canReaderList =
-      chat.type === "group" &&
-      settings.showReaderList &&
-      !isRevoked &&
-      message.status !== "sending" &&
-      !message.id.startsWith("pending_");
 
     const actionOverlays = <>
       {localDeleteOpen && createPortal(
@@ -1812,25 +1813,6 @@ export const MessageBubble = memo(
               <span>編集済み</span>
             )}
           </span>
-        )}
-        {canReaderList && (
-          <button
-            type="button"
-            data-vy-native-touch="true"
-            onClick={(event) => {
-              event.stopPropagation();
-              toggleReadersPanel(chat.id, message.id);
-            }}
-            className="flex shrink-0 items-center gap-0.5 transition-colors hover:text-[var(--vy-text)]"
-            aria-expanded={showReaders}
-            aria-busy={readersLoading}
-          >
-            {readersLoading ? "既読者を確認中…" : "既読者"}
-            <IconChevron
-              size={12}
-              className={cn("transition-transform", showReaders && "rotate-90")}
-            />
-          </button>
         )}
       </div>
     );
@@ -2257,7 +2239,7 @@ export const MessageBubble = memo(
               ? "max-w-full"
               : message.kind === "flex" || message.kind === "rich"
                 ? "max-w-[min(100%,360px)]"
-                : "max-w-[74%]",
+                : "max-w-[min(82%,306px)] md:max-w-[min(64%,370px)] xl:max-w-[min(58%,560px)]",
             isMe ? "items-end" : "items-start",
           )}
           style={{
