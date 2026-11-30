@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { MediaLightbox } from "./media-lightbox";
 import { albumMediaUrl } from "../api/album";
 import type { AlbumPhoto } from "../lib/albumPresentation";
@@ -12,15 +12,6 @@ export function AlbumPhotoGrid({ accountId, chatId, albumId, photos, loading, on
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const zoom = zoomIndex === null ? null : photos[zoomIndex] ?? null;
 
-  useEffect(() => {
-    if (zoomIndex === null) return;
-    const keydown = (event: KeyboardEvent) => {
-      if (event.key === "ArrowRight") setZoomIndex(index => index === null ? index : Math.min(photos.length - 1, index + 1));
-      if (event.key === "ArrowLeft") setZoomIndex(index => index === null ? index : Math.max(0, index - 1));
-    };
-    window.addEventListener("keydown", keydown);
-    return () => window.removeEventListener("keydown", keydown);
-  }, [photos.length, zoomIndex]);
 
   const toggleSelected = (id: string) => {
     setSelected(previous => {

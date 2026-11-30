@@ -71,6 +71,20 @@ export function MediaLightbox({
   useEffect(() => {
     setView({ scale: 1, x: 0, y: 0 });
   }, [url]);
+  useEffect(() => {
+    if (!onPrevious && !onNext) return;
+    const keydown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+      if (viewRef.current.scale > 1) return;
+      const navigate = event.key === "ArrowLeft" ? onPrevious : onNext;
+      if (!navigate) return;
+      event.preventDefault();
+      event.stopPropagation();
+      navigate();
+    };
+    window.addEventListener("keydown", keydown, true);
+    return () => window.removeEventListener("keydown", keydown, true);
+  }, [onPrevious, onNext]);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const controllerTarget = useControllerPortalTarget();
 
