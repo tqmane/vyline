@@ -886,7 +886,23 @@ function PollModal({
 
 // ── メイン: 「+」ボタンとメニュー ───────────────────────────
 
-export function PlusMenu({ chatId, embedded = false }: { chatId: string; embedded?: boolean }) {
+type ComposerAccessoryItem = {
+  key: string;
+  label: string;
+  icon: React.ReactNode;
+  onClick: () => void;
+  active?: boolean;
+};
+
+export function PlusMenu({
+  chatId,
+  embedded = false,
+  accessoryItems = [],
+}: {
+  chatId: string;
+  embedded?: boolean;
+  accessoryItems?: ComposerAccessoryItem[];
+}) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const accountId = useStore((s) => s.accountId);
@@ -947,7 +963,7 @@ export function PlusMenu({ chatId, embedded = false }: { chatId: string; embedde
         {(open || embedded) && (
           <div
             className={cn(
-              "vy-plus-menu overflow-hidden rounded-xl border border-[var(--vy-border)] bg-[var(--vy-surface)]",
+              "vy-plus-menu max-h-[70dvh] overflow-x-hidden overflow-y-auto rounded-xl border border-[var(--vy-border)] bg-[var(--vy-surface)]",
               embedded
                 ? "relative w-full"
                 : "absolute bottom-full left-0 z-[70] mb-2 w-52 shadow-xl",
@@ -957,6 +973,30 @@ export function PlusMenu({ chatId, embedded = false }: { chatId: string; embedde
             data-native-tools="true"
             style={{ animation: "vy-pop 0.16s ease-out" }}
           >
+            {accessoryItems.length > 0 && (
+              <>
+                {accessoryItems.map((item) => (
+                  <button
+                    key={item.key}
+                    data-native-symbol={item.key}
+                    type="button"
+                    className="flex min-h-11 w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-[var(--vy-text)] hover:bg-[var(--vy-surface-2)]"
+                    onClick={() => {
+                      triggerRef.current?.focus();
+                      setOpen(false);
+                      item.onClick();
+                    }}
+                  >
+                    <span className={cn("flex h-5 w-5 items-center justify-center", item.active && "text-[var(--vy-accent)]")}>{item.icon}</span>
+                    {item.label}
+                    {item.active && (
+                      <span className="ml-auto text-[10px] font-semibold text-[var(--vy-accent)]">ON</span>
+                    )}
+                  </button>
+                ))}
+                <div className="my-1 border-t border-[var(--vy-border)]" aria-hidden />
+              </>
+            )}
             {items.map((item) => (
               <button
                 key={item.key}

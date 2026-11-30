@@ -207,12 +207,18 @@ html[data-vy-interaction="mobile"] .vy-message-interaction .vy-partial-copy-text
 /* --- Chat surface pattern --- */
 .vy-chat-surface {
   background-color: var(--vy-chat-bg);
-  background-image: radial-gradient(
-    circle at 1px 1px,
-    color-mix(in oklab, var(--vy-text) 8%, transparent) 1px,
-    transparent 0
-  );
-  background-size: 22px 22px;
+  background-image:
+    radial-gradient(
+      circle at 1px 1px,
+      color-mix(in oklab, var(--vy-text) 5.5%, transparent) 0.8px,
+      transparent 0
+    ),
+    radial-gradient(
+      circle at 15px 17px,
+      color-mix(in oklab, var(--vy-text) 3.5%, transparent) 0.7px,
+      transparent 0
+    );
+  background-size: 28px 28px, 44px 44px;
 }
 .vy-chat-surface[data-pattern="0"] {
   background-image: none;
@@ -585,6 +591,82 @@ html.vy-compact .vy-chat-messages .mt-0\.5 {
   }
   50% {
     transform: translate(12px, -18px) rotate(6deg);
+  }
+}
+
+/* --- Telegram-inspired Classic polish --- */
+html[data-ui-mode="legacy"] .vy-sidebar {
+  background: color-mix(in oklab, var(--vy-sidebar) 96%, var(--vy-bg));
+}
+
+html[data-ui-mode="legacy"] .vy-sidebar-profile {
+  min-height: 4.5rem;
+  border-bottom: 1px solid color-mix(in oklab, var(--vy-border) 55%, transparent);
+}
+
+html[data-ui-mode="legacy"] .vy-sidebar-tabs {
+  gap: 0.25rem;
+  padding-inline: 0.75rem;
+}
+
+html[data-ui-mode="legacy"] .vy-sidebar-tabs button {
+  min-height: 2rem;
+  border-radius: 999px;
+}
+
+html[data-ui-mode="legacy"] .vy-sidebar-tabs button.vy-sidebar-tab-active {
+  background: color-mix(in oklab, var(--vy-accent) 17%, transparent);
+  color: var(--vy-accent);
+}
+
+html[data-ui-mode="legacy"] .vy-sidebar-row {
+  border-radius: 0.75rem;
+}
+
+html[data-ui-mode="legacy"] .vy-sidebar-row-active {
+  background: color-mix(in oklab, var(--vy-accent) 17%, transparent);
+  color: var(--vy-text);
+  box-shadow: inset 3px 0 0 var(--vy-accent);
+}
+
+html[data-ui-mode="legacy"] .vy-sidebar-row-active .vy-sidebar-preview {
+  color: var(--vy-text-dim);
+}
+
+html[data-ui-mode="legacy"] .vy-chat-header {
+  min-height: 3.75rem;
+  border-bottom-color: color-mix(in oklab, var(--vy-border) 62%, transparent);
+  background: color-mix(in oklab, var(--vy-surface) 90%, transparent);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+html[data-ui-mode="legacy"] .vy-composer-surface {
+  width: 100%;
+  max-width: 48rem;
+  margin-inline: auto;
+  border-color: color-mix(in oklab, var(--vy-border) 70%, transparent);
+  border-radius: calc(var(--vy-radius, 0.9rem) + 0.25rem);
+  background: color-mix(in oklab, var(--vy-surface-2) 94%, transparent);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.18);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+html[data-ui-mode="legacy"] .vy-message-meta {
+  font-size: 0.68rem;
+  line-height: 1;
+  letter-spacing: -0.01em;
+}
+
+@media (max-width: 767px) {
+  html[data-ui-mode="legacy"] .vy-chat-header {
+    min-height: 3.5rem;
+  }
+
+  html[data-ui-mode="legacy"] .vy-composer {
+    padding-inline: 0.625rem;
+    padding-bottom: max(0.625rem, env(safe-area-inset-bottom));
   }
 }
 
