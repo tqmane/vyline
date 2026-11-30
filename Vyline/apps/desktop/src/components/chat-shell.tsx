@@ -472,7 +472,7 @@ function ChatShellBase() {
                           : { x: 0, y: 0, width: 100, height: 100 }
                       }
                       focused={index === effectiveFocusedPane}
-                      reserveSidebarToggle={isWideLayout && index === 0}
+                      reserveSidebarToggle={index === 0}
                       desktopManipulationEnabled={isWideLayout && desktopInteraction}
                       wide={isWideLayout}
                       visible={isWideLayout || index === effectiveFocusedPane}

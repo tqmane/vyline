@@ -41,6 +41,7 @@ import {
   IconBellOff,
   IconMore,
   IconEye,
+  IconPlus,
 } from "@/components/icons";
 import { copyText, downloadUrl } from "@/utils/clipboard";
 import { mediaDownloadName } from "@/utils/mediaDownloadName";
@@ -1669,9 +1670,9 @@ export const MessageBubble = memo(
           }}
           aria-label="所有している絵文字でリアクション"
           title="その他の絵文字"
-          className="flex h-8 w-8 items-center justify-center rounded-full text-sm font-semibold text-[var(--vy-text-dim)] transition-colors hover:bg-[color-mix(in_oklab,var(--vy-text)_10%,transparent)] hover:text-[var(--vy-text)] focus-visible:ring-2 focus-visible:ring-[var(--vy-accent)] focus-visible:outline-none"
+          className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--vy-text-dim)] transition-colors hover:bg-[color-mix(in_oklab,var(--vy-text)_10%,transparent)] hover:text-[var(--vy-text)] focus-visible:ring-2 focus-visible:ring-[var(--vy-accent)] focus-visible:outline-none"
         >
-          ＋
+          <IconPlus size={15} />
         </button>
       </div>
     ) : undefined;
@@ -1928,6 +1929,13 @@ export const MessageBubble = memo(
 
     const readerList = showReaders && (
       <div
+        ref={(el) => {
+          if (el) {
+            requestAnimationFrame(() => {
+              el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+            });
+          }
+        }}
         className="vy-fade-in mt-1.5 min-w-52 max-w-72 rounded-xl border border-[var(--vy-border)] bg-[var(--vy-surface)] p-2 shadow-md"
         role="region"
         aria-label="既読者一覧"
