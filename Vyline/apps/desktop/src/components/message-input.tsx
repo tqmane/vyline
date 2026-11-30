@@ -1179,12 +1179,6 @@ function MessageInputSession({ chatId }: { chatId: string }) {
                     : []),
                 ]}
               />
-              <IconButton className="vy-composer-secondary-tool" label="写真を添付" onClick={() => pickFiles("media")}>
-                <IconPhoto size={20} />
-              </IconButton>
-              <IconButton className="vy-composer-secondary-tool" label="ファイルを添付" onClick={() => pickFiles("file")}>
-                <IconPaperclip size={20} />
-              </IconButton>
               <IconButton
                 className="vy-composer-secondary-tool"
                 label="スタンプ・絵文字"
@@ -1193,28 +1187,6 @@ function MessageInputSession({ chatId }: { chatId: string }) {
               >
                 <IconSmile size={20} />
               </IconButton>
-              <IconButton
-                className="vy-composer-secondary-tool"
-                label={
-                  muteNext
-                    ? "ミュートメッセージ: 有効（通知なしで送信）"
-                    : "ミュートメッセージ: 無効（クリックで有効化）"
-                }
-                active={muteNext}
-                onClick={() => setMuteNext((m) => !m)}
-              >
-                <IconBellOff size={19} />
-              </IconButton>
-              {agentEnabled && draft.trim() && (
-                <IconButton
-                  className="vy-composer-secondary-tool"
-                  label="AIで文章を整える"
-                  active={agentOpen}
-                  onClick={() => setAgentOpen(true)}
-                >
-                  <IconSpark size={19} />
-                </IconButton>
-              )}
             </div>
 
             <div className="vy-composer-editor relative flex min-h-9 max-h-40 min-w-0 flex-1 items-center">

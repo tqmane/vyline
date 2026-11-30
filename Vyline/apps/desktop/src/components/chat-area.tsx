@@ -745,7 +745,7 @@ function ChatAreaBase({
             <Avatar
               glyph={privacy.avatars ? "•" : chat.avatar}
               color={chat.color}
-              size={40}
+              size={32}
               online={chat.online}
               imageUrl={privacy.avatars ? undefined : chat.avatarUrl}
               icon={!privacy.avatars && chat.isSelf ? <IconMemo size={22} /> : undefined}
