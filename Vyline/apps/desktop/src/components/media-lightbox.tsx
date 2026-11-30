@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { IconClose, IconDownload } from "@/components/icons";
+import { IconArrowLeft, IconChevron, IconClose, IconDownload } from "@/components/icons";
 import { downloadUrl } from "@/utils/clipboard";
 import { hideBrokenMedia } from "@/utils/lineMedia";
 import { useControllerPortalTarget } from "@/ui/native-controller-surface";
@@ -19,6 +19,9 @@ export function MediaLightbox({
   downloadName,
   onDownloadAll,
   downloadAllCount,
+  position,
+  onPrevious,
+  onNext,
   onClose,
 }: {
   src: string;
@@ -29,6 +32,9 @@ export function MediaLightbox({
   downloadName?: string;
   onDownloadAll?: () => void;
   downloadAllCount?: number;
+  position?: string;
+  onPrevious?: () => void;
+  onNext?: () => void;
   onClose: () => void;
 }) {
   const url = fullSrc || src.replace(/([?&])preview=1(?=&|#|$)/, "$1preview=0");
@@ -261,6 +267,37 @@ export function MediaLightbox({
           <IconClose size={20} />
         </button>
       </div>
+      {onPrevious && (
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            onPrevious();
+          }}
+          aria-label="前のメディア"
+          className="absolute left-4 top-1/2 z-10 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20"
+        >
+          <IconArrowLeft size={21} />
+        </button>
+      )}
+      {onNext && (
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            onNext();
+          }}
+          aria-label="次のメディア"
+          className="absolute right-4 top-1/2 z-10 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20"
+        >
+          <IconChevron size={21} />
+        </button>
+      )}
+      {position && (
+        <span className="pointer-events-none absolute bottom-4 left-1/2 z-10 -translate-x-1/2 rounded-full bg-black/60 px-3 py-1 text-xs text-white">
+          {position}
+        </span>
+      )}
       <div
         ref={viewport}
         style={{ touchAction: "none" }}
