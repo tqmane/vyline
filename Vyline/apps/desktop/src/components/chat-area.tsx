@@ -1117,7 +1117,7 @@ function ChatAreaBase({
         <MessageInput chatId={chat.id} />
 
         {fileDragActive && canDropFiles && (
-          <div className="vy-fade-in pointer-events-none absolute inset-0 z-40 flex flex-col gap-3 bg-[color-mix(in_oklab,var(--vy-bg)_72%,transparent)] p-4 backdrop-blur-sm md:p-6">
+          <div data-vy-file-drop-overlay="true" className="vy-fade-in pointer-events-none absolute inset-0 z-40 flex flex-col gap-3 bg-[color-mix(in_oklab,var(--vy-bg)_72%,transparent)] p-4 backdrop-blur-sm md:p-6">
             {dragHasVisualMedia && (
               <div
                 className={cn(

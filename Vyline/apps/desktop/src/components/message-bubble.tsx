@@ -1820,7 +1820,7 @@ export const MessageBubble = memo(
     );
 
     const readerList = showReaders && (
-      <div className="vy-fade-in mt-1 flex flex-wrap gap-1 px-1">
+      <div className="vy-fade-in mt-1 flex min-w-36 flex-col gap-0.5 px-1">
         {readers.length > 0 ? (
           readers.map((r) => {
             const mem = chat.members?.find((m) => m.id === r.id);
@@ -1838,7 +1838,7 @@ export const MessageBubble = memo(
                     ? `${r.name}・${new Date(r.readAt).toLocaleString("ja-JP")}`
                     : r.name
                 }
-                className="flex items-center gap-1.5 rounded-lg border border-[var(--vy-border)] bg-[var(--vy-surface)] px-2 py-1 text-xs text-[var(--vy-text)] transition-colors hover:bg-[var(--vy-surface-2)] focus-visible:ring-2 focus-visible:ring-[var(--vy-accent)] focus-visible:outline-none"
+                className="flex items-center gap-2 rounded-md px-1 py-0.5 text-xs text-[var(--vy-text)] transition-colors hover:bg-[var(--vy-surface-2)] focus-visible:ring-2 focus-visible:ring-[var(--vy-accent)] focus-visible:outline-none"
               >
                 <Avatar
                   glyph={memberGlyph(mem?.avatar ?? "•", streamerMode)}
@@ -1846,8 +1846,17 @@ export const MessageBubble = memo(
                   size={20}
                   imageUrl={streamerMode ? undefined : mem?.avatarUrl}
                 />
-                <span>{r.name}</span>
-                {r.readAt != null && <span className="opacity-70">{formatTime(r.readAt)}</span>}
+                <span className="min-w-0 flex-1 truncate text-left">{r.name}</span>
+                {r.readAt != null && (
+                  <span className="shrink-0 text-[0.68rem] text-[var(--vy-text-dim)]">
+                    {new Date(r.readAt).toLocaleString("ja-JP", {
+                      month: "numeric",
+                      day: "numeric",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
+                  </span>
+                )}
               </button>
             );
           })

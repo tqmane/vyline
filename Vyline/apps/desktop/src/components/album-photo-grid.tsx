@@ -8,8 +8,8 @@ export function AlbumPhotoGrid({ accountId, chatId, albumId, photos, loading, on
   const [failed, setFailed] = useState<Record<string, boolean>>({});
   const [retries, setRetries] = useState<Record<string, number>>({});
   return <>
-    <div className="mt-3 grid max-h-64 grid-cols-3 gap-2 overflow-y-auto rounded-lg border border-[var(--vy-border)] p-2">
-      {!photos.length && <p role="status" className="col-span-3 py-4 text-center text-xs text-[var(--vy-text-dim)]">{loading ? "読み込み中…" : "写真がありません"}</p>}
+    <div className="mt-3 grid max-h-80 grid-cols-2 gap-1.5 overflow-y-auto rounded-lg border border-[var(--vy-border)] bg-[var(--vy-surface)] p-2 sm:grid-cols-3 lg:grid-cols-4">
+      {!photos.length && <p role="status" className="col-span-full py-8 text-center text-xs text-[var(--vy-text-dim)]">{loading ? "読み込み中…" : "写真がありません"}</p>}
       {photos.map((photo, index) => <div key={photo.id} className="relative">
         {photo.kind === "video" && !failed[photo.id] ? <video src={`${albumMediaUrl(accountId, chatId, albumId, photo, true)}${retries[photo.id] ? `&retry=${retries[photo.id]}` : ""}`} controls preload="none" playsInline onError={() => setFailed(previous => ({ ...previous, [photo.id]: true }))} className="aspect-square w-full rounded-md object-cover" /> : null}
         {failed[photo.id] ? <button type="button" aria-label={photo.kind === "video" ? "動画を再読み込み" : "写真を再読み込み"} onClick={() => { setFailed(previous => ({ ...previous, [photo.id]: false })); setRetries(previous => ({ ...previous, [photo.id]: (previous[photo.id] ?? 0) + 1 })); }} className="w-full p-2 text-xs">読み込めませんでした · 再読み込み</button> : <button type="button" aria-label={photo.kind === "video" ? "動画を表示" : "写真を表示"} onClick={() => setZoom(photo)} className="w-full rounded-md">

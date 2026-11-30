@@ -6,10 +6,12 @@ export function ActionDialog({
   title,
   onClose,
   children,
+  wide = false,
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
+  wide?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const controller = useControllerPresentation();
@@ -48,9 +50,9 @@ export function ActionDialog({
         )
           close();
       }}
-      className="vy-action-dialog m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md overflow-hidden rounded-2xl border border-[var(--vy-border)] bg-[var(--vy-surface)] p-0 text-[var(--vy-text)] shadow-xl backdrop:bg-black/50"
+      className={`vy-action-dialog m-auto max-h-[calc(100dvh_-_2rem)] w-[calc(100%_-_2rem)] ${wide ? "max-w-3xl" : "max-w-md"} overflow-hidden rounded-xl border border-[var(--vy-border)] bg-[var(--vy-surface)] p-0 text-[var(--vy-text)] shadow-xl backdrop:bg-black/50`}
     >
-      <div className="flex max-h-[calc(100dvh-2rem-2px)] flex-col">
+      <div className="flex max-h-[calc(100dvh_-_2rem_-_2px)] flex-col">
         <div data-native-ignore="true" className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--vy-border)] px-4 py-2">
           <h3 className="line-clamp-2 min-w-0 break-words text-sm font-semibold">{title}</h3>
           <button

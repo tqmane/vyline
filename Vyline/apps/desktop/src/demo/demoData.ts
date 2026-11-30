@@ -95,6 +95,7 @@ export const demoMessages: Message[] = [
     read: true,
     messageState: "normal",
     readBy: ["demo-alice", "demo-bob"],
+    readByAt: { "demo-alice": now - 170_000, "demo-bob": now - 160_000 },
   },
   {
     id: "demo-message-2",
