@@ -21,6 +21,7 @@ import {
   IconSpark,
 } from "@/components/icons";
 import { AgentIActionDialog } from "@/components/agent-i-action-dialog";
+import { EditMessageDialog } from "@/components/edit-message-dialog";
 import { StickerEmojiPanel } from "@/components/sticker-emoji-panel";
 import { FloatNotice } from "@/components/float-notice";
 import { segmentTextWithSticon, type SticonResource } from "@/utils/lineSticon";
@@ -205,6 +206,7 @@ function MessageInputSession({ chatId }: { chatId: string }) {
   const [composerDragging, setComposerDragging] = useState(false);
   const [sendingMediaBatch, setSendingMediaBatch] = useState(false);
   const [agentOpen, setAgentOpen] = useState(false);
+  const [quickEditMsg, setQuickEditMsg] = useState<{ id: string; text: string } | null>(null);
   const pendingMediaRef = useRef(pendingMedia);
   const optimisticUrls = useRef(new Set<string>());
   const ownsComposer = () => mounted.current && useStore.getState().accountId === accountId;
@@ -727,6 +729,33 @@ function MessageInputSession({ chatId }: { chatId: string }) {
       if ((e.key === "Tab" || (e.key === "Enter" && isDesktopInteraction())) && !composing) {
         e.preventDefault();
         insertMention(mentionOptions[mentionIndex % mentionOptions.length]!);
+        return;
+      }
+    }
+    if (
+      e.key === "ArrowUp" &&
+      !composing &&
+      !draft.trim() &&
+      pendingMedia.length === 0 &&
+      !mentionPicker &&
+      !picker
+    ) {
+      const state = useStore.getState();
+      const lastEditable = [...state.messages]
+        .reverse()
+        .find(
+          (m) =>
+            m.chatId === chatId &&
+            m.authorId === "me" &&
+            m.kind === "text" &&
+            !m.messageState.startsWith("revoked") &&
+            m.status !== "sending" &&
+            !m.id.startsWith("pending_") &&
+            Boolean(m.text),
+        );
+      if (lastEditable?.text) {
+        e.preventDefault();
+        setQuickEditMsg({ id: lastEditable.id, text: lastEditable.text });
         return;
       }
     }
@@ -1297,6 +1326,15 @@ function MessageInputSession({ chatId }: { chatId: string }) {
             </div>
           </ComposerSurface>
         </>
+      )}
+      {quickEditMsg && (
+        <EditMessageDialog
+          initialText={quickEditMsg.text}
+          onSave={async (newText) => {
+            await useStore.getState().editMessage(quickEditMsg.id, newText);
+          }}
+          onClose={() => setQuickEditMsg(null)}
+        />
       )}
       {agentOpen && (
         <AgentIActionDialog

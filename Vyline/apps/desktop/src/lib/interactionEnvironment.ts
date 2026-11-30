@@ -4,25 +4,44 @@ const MOBILE_UA = /android|iphone|ipad|ipod/i;
 const DESKTOP_UA = /windows(?: nt)?|win32|win64|macintosh|mac os x|linux|x11|cros/i;
 
 /**
- * Operation semantics are UA-driven, while layout remains CSS/media-query driven.
+ * Operation semantics are UA + pointer capability driven, while layout remains CSS/media-query driven.
  *
  * Android must be checked before Linux because Android UAs also contain "Linux".
- * iPadOS Safari can advertise itself as Macintosh, so maxTouchPoints disambiguates it.
+ * iPadOS Safari and Android tablets in "Desktop site" mode can advertise Macintosh or X11/Linux UAs,
+ * so maxTouchPoints and coarse pointer capability disambiguate them.
  */
 export function interactionModeFromUserAgent(
   userAgent: string,
   maxTouchPoints = 0,
+  coarsePointer = false,
 ): InteractionMode {
   if (MOBILE_UA.test(userAgent)) return "mobile";
   if (/macintosh|mac os x/i.test(userAgent) && maxTouchPoints > 1) return "mobile";
+  if (/linux|x11/i.test(userAgent) && !/cros/i.test(userAgent) && maxTouchPoints > 1 && coarsePointer) {
+    return "mobile";
+  }
   if (DESKTOP_UA.test(userAgent)) return "desktop";
   // Unknown browser/OS: prefer touch-safe semantics so Enter never sends unexpectedly.
   return "mobile";
 }
 
+export function isCoarsePointer(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
+  return window.matchMedia("(pointer: coarse)").matches;
+}
+
+export function isTouchCapable(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return (navigator.maxTouchPoints ?? 0) > 0 || isCoarsePointer();
+}
+
 export function getInteractionMode(): InteractionMode {
   if (typeof navigator === "undefined") return "desktop";
-  return interactionModeFromUserAgent(navigator.userAgent, navigator.maxTouchPoints ?? 0);
+  return interactionModeFromUserAgent(
+    navigator.userAgent,
+    navigator.maxTouchPoints ?? 0,
+    isCoarsePointer(),
+  );
 }
 
 export function isMobileInteraction(): boolean {

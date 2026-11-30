@@ -45,6 +45,15 @@ describe("interactionModeFromUserAgent", () => {
     );
   });
 
+  test("Linux UA on Android tablet in desktop-site mode uses mobile when coarse touch pointer is present", () => {
+    expect(
+      interactionModeFromUserAgent("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36", 5, true),
+    ).toBe("mobile");
+    expect(
+      interactionModeFromUserAgent("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36", 0, false),
+    ).toBe("desktop");
+  });
+
   test("unknown UAs default to the safer mobile behavior", () => {
     expect(interactionModeFromUserAgent("VylineEmbedded/1.0")).toBe("mobile");
   });

@@ -82,7 +82,7 @@ import {
 } from "@/utils/combinationStickers";
 import { segmentTextWithMentions, type DraftSegment } from "@/utils/mention";
 import { splitTextLinks } from "@/lib/linkifyText";
-import { isMobileInteraction } from "@/lib/interactionEnvironment";
+import { isDesktopInteraction, isMobileInteraction } from "@/lib/interactionEnvironment";
 import { useLinkPreviews, useLinkPreviewImage, type MessageUrlPreview } from "@/hooks/useLinkPreviews";
 import { canRequestUrlPreviews } from "@/lib/messageUrls";
 import { maskPrivacyText, privacyPresentation } from "@/lib/settingsPreferences";
@@ -916,6 +916,10 @@ export const MessageBubble = memo(
     actionsOnly = false,
     menuRequest,
     onActionsClose,
+    selectionMode = false,
+    selected = false,
+    onToggleSelect,
+    onStartSelect,
   }: {
     message: Message;
     chat: Chat;
@@ -931,6 +935,10 @@ export const MessageBubble = memo(
     actionsOnly?: boolean;
     menuRequest?: { x: number; y: number; width?: number };
     onActionsClose?: () => void;
+    selectionMode?: boolean;
+    selected?: boolean;
+    onToggleSelect?: (messageId: string, shiftKey: boolean) => void;
+    onStartSelect?: (messageId: string) => void;
   }) {
     const controllerTarget = useControllerPortalTarget();
     const isMe = message.authorId === "me";
@@ -1527,6 +1535,15 @@ export const MessageBubble = memo(
             },
           ]
         : []),
+      ...(!isRevoked && onStartSelect
+        ? [
+            {
+              label: "複数選択",
+              icon: <IconCheck size={16} />,
+              onClick: () => onStartSelect(message.id),
+            },
+          ]
+        : []),
     ];
 
     const isMessageEdited = message.edited || Boolean(message.originalText);
@@ -1538,11 +1555,13 @@ export const MessageBubble = memo(
       message.status !== "sending" &&
       !message.id.startsWith("pending_");
 
+    const readers = messageReaders(message, chat, streamerMode);
     const knownReaderCount = new Set([
       ...(message.readBy ?? []),
       ...Object.keys(message.readByAt ?? {}),
     ]).size;
     const groupReadCount = Math.max(knownReaderCount, message.readCount ?? 0);
+    const previewReaders = readers.slice(0, 3);
 
     const readReceipt = (() => {
       if (isRevoked) return null;
@@ -1587,6 +1606,26 @@ export const MessageBubble = memo(
               }
               title={showReaders ? "既読者一覧を閉じる" : "クリックして既読者を確認"}
             >
+              {previewReaders.length > 0 && !readersLoading && (
+                <span className="flex items-center -space-x-1" aria-hidden>
+                  {previewReaders.map((r) => {
+                    const mem = chat.members?.find((m) => m.id === r.id);
+                    return (
+                      <span
+                        key={r.id}
+                        className="inline-flex rounded-full ring-1 ring-[var(--vy-bg)]"
+                      >
+                        <Avatar
+                          glyph={memberGlyph(mem?.avatar ?? "•", streamerMode)}
+                          color={mem?.color ?? "#888"}
+                          size={14}
+                          imageUrl={streamerMode ? undefined : mem?.avatarUrl}
+                        />
+                      </span>
+                    );
+                  })}
+                </span>
+              )}
               <span>
                 {readersLoading
                   ? "確認中…"
@@ -1617,7 +1656,6 @@ export const MessageBubble = memo(
       );
     })();
 
-    const readers = messageReaders(message, chat, streamerMode);
     const reactionGroups = groupReactions(message.reactions ?? [], self?.mid);
     const quickReactionTypes = [
       { type: 2, label: "いいね" },
@@ -1781,6 +1819,18 @@ export const MessageBubble = memo(
           )}
         {lightbox && (lightboxMedia?.imageSrc ?? message.imageSrc) && (() => {
           const activeLightboxMedia = lightboxMedia ?? message;
+          const chatGallery = useStore
+            .getState()
+            .messages.filter(
+              (m) =>
+                m.chatId === chat.id &&
+                !m.messageState.startsWith("revoked") &&
+                (m.kind === "image" || m.kind === "video") &&
+                Boolean(m.imageSrc),
+            );
+          const gallery = chatGallery.length > 1 ? chatGallery : mediaItems;
+          const currentIndex = gallery.findIndex((item) => item.id === activeLightboxMedia.id);
+          const hasGalleryNav = gallery.length > 1 && currentIndex !== -1;
           return (
             <MediaLightbox
               src={activeLightboxMedia.imageSrc!}
@@ -1790,6 +1840,17 @@ export const MessageBubble = memo(
                 activeLightboxMedia.id,
                 activeLightboxMedia.kind === "video" ? "mp4" : "jpg",
               )}
+              position={hasGalleryNav ? `${currentIndex + 1} / ${gallery.length}` : undefined}
+              onPrevious={
+                hasGalleryNav && currentIndex > 0
+                  ? () => setLightboxMedia(gallery[currentIndex - 1]!)
+                  : undefined
+              }
+              onNext={
+                hasGalleryNav && currentIndex < gallery.length - 1
+                  ? () => setLightboxMedia(gallery[currentIndex + 1]!)
+                  : undefined
+              }
               onDownloadAll={
                 mediaItems.length > 1 ? () => downloadMediaItems(mediaItems) : undefined
               }
@@ -2313,16 +2374,50 @@ export const MessageBubble = memo(
         data-vy-message="true"
         role="group"
         aria-label={`${isMe ? "自分" : maskPrivacyText(memberDisplayName(author?.name ?? chat.name, privacy.names), settings)}のメッセージ・${formatTime(message.createdAt)}`}
-        onContextMenu={openMenu}
-        onTouchStart={onTouchStart}
-        onTouchMove={onTouchMove}
-        onTouchEnd={finishTouch}
-        onTouchCancel={resetTouchGesture}
+        onContextMenu={selectionMode ? undefined : openMenu}
+        onClick={
+          selectionMode && !isRevoked && onToggleSelect
+            ? (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                onToggleSelect(message.id, event.shiftKey);
+              }
+            : undefined
+        }
+        onDoubleClick={
+          !selectionMode && !isRevoked && isDesktopInteraction()
+            ? (event) => {
+                const target = event.target as HTMLElement;
+                if (target.closest("button, a, input, textarea, video, .vy-msg-text")) return;
+                event.stopPropagation();
+                setReplyTo(message.id);
+              }
+            : undefined
+        }
+        onTouchStart={selectionMode ? undefined : onTouchStart}
+        onTouchMove={selectionMode ? undefined : onTouchMove}
+        onTouchEnd={selectionMode ? undefined : finishTouch}
+        onTouchCancel={selectionMode ? undefined : resetTouchGesture}
         className={cn(
-          "vy-message-interaction group/msg relative flex w-full gap-2 px-1 outline-none focus-visible:ring-2 focus-visible:ring-[var(--vy-accent)]",
+          "vy-message-interaction group/msg relative flex w-full gap-2 rounded-xl px-1 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--vy-accent)]",
           isMe ? "flex-row-reverse" : "flex-row",
+          selectionMode && !isRevoked && "cursor-pointer py-1 hover:bg-[color-mix(in_oklab,var(--vy-accent)_8%,transparent)]",
+          selectionMode && selected && "bg-[color-mix(in_oklab,var(--vy-accent)_16%,transparent)]",
         )}
       >
+        {selectionMode && !isRevoked && (
+          <span
+            aria-hidden
+            className={cn(
+              "mt-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors",
+              selected
+                ? "border-[var(--vy-accent)] bg-[var(--vy-accent)] text-[var(--vy-accent-contrast)]"
+                : "border-[var(--vy-border)] bg-[var(--vy-surface-2)] text-transparent",
+            )}
+          >
+            <IconCheck size={12} />
+          </span>
+        )}
         <button
           type="button"
           className={
@@ -2889,6 +2984,8 @@ export const MessageBubble = memo(
       prev.highlight === next.highlight &&
       prev.onJoinGroupCall === next.onJoinGroupCall &&
       prev.joiningGroupCall === next.joiningGroupCall &&
+      prev.selectionMode === next.selectionMode &&
+      prev.selected === next.selected &&
       prev.chat.type === next.chat.type &&
       prev.chat.isOfficial === next.chat.isOfficial &&
       prev.chat.members === next.chat.members

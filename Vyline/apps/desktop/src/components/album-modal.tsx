@@ -9,6 +9,7 @@ import { captureAccountContext } from "@/lib/accountContext";
 import { useAlbumBrowser } from "../hooks/useAlbumBrowser";
 import { AlbumPhotoGrid } from "./album-photo-grid";
 import { maskPrivacyText } from "../lib/settingsPreferences";
+import { useBackNavigation } from "@/hooks/useBackNavigation";
 
 export function AlbumModal({
   accountId,
@@ -21,6 +22,7 @@ export function AlbumModal({
   const [actionBusy, setBusy] = useState(false);
   const busy = actionBusy || browser.busy;
   const settings = useStore(state => state.settings);
+  useBackNavigation(true, onClose);
 
   useEffect(() => {
     if (!selectedId && albums[0]?.id && !browser.listLoading) void openAlbum(albums[0].id);
@@ -44,31 +46,41 @@ export function AlbumModal({
     }
   };
 
-  const uploadAlbumImage = async (file: File) => {
-    if (!selectedId) return;
-    const objectUrl = URL.createObjectURL(file);
-    try {
-      const dimensions = await new Promise<{ width: number; height: number }>((resolve, reject) => {
-        const image = new Image();
-        image.onload = () => resolve({ width: image.naturalWidth, height: image.naturalHeight });
-        image.onerror = () => reject(new Error("画像サイズを取得できませんでした"));
-        image.src = objectUrl;
-      });
-      await runAlbum(async () => {
-        const uploaded = await api.line.albums.uploadMedia(accountId, selectedId, chatId, file);
-        await api.line.albums.addPhotos(accountId, selectedId, chatId, [
-          {
+  const uploadAlbumImages = async (files: File[]) => {
+    if (!selectedId || files.length === 0) return;
+    await runAlbum(async () => {
+      const entries: Array<{
+        obsResourceId: { oid: string; sid: string; svc: string };
+        width: number;
+        height: number;
+        shotTime: number;
+        resourceType: "IMAGE";
+      }> = [];
+      for (const file of files) {
+        const objectUrl = URL.createObjectURL(file);
+        try {
+          const dimensions = await new Promise<{ width: number; height: number }>((resolve, reject) => {
+            const image = new Image();
+            image.onload = () => resolve({ width: image.naturalWidth, height: image.naturalHeight });
+            image.onerror = () => reject(new Error("画像サイズを取得できませんでした"));
+            image.src = objectUrl;
+          });
+          const uploaded = await api.line.albums.uploadMedia(accountId, selectedId, chatId, file);
+          entries.push({
             obsResourceId: { oid: uploaded.oid, sid: "a", svc: "album" },
             width: dimensions.width,
             height: dimensions.height,
             shotTime: Date.now(),
             resourceType: "IMAGE",
-          },
-        ]);
-      }, true);
-    } finally {
-      URL.revokeObjectURL(objectUrl);
-    }
+          });
+        } finally {
+          URL.revokeObjectURL(objectUrl);
+        }
+      }
+      if (entries.length > 0) {
+        await api.line.albums.addPhotos(accountId, selectedId, chatId, entries);
+      }
+    }, true);
   };
 
   const createAlbum = async () => {
@@ -110,10 +122,11 @@ export function AlbumModal({
                   className="sr-only"
                   type="file"
                   accept="image/*"
+                  multiple
                   disabled={busy}
                   onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) void uploadAlbumImage(f);
+                    const list = Array.from(e.target.files ?? []);
+                    if (list.length > 0) void uploadAlbumImages(list);
                     e.currentTarget.value = "";
                   }}
                 />
@@ -186,8 +199,10 @@ export function AlbumModal({
                   <IconPhoto size={17} />
                 </span>
                 <span className="min-w-0">
-                  <span className="block truncate text-sm font-medium">{title}</span>
-                  <span className="block truncate text-[10px] text-[var(--vy-text-dim)]">{id}</span>
+                  <span className="block truncate text-sm font-semibold">{title}</span>
+                  <span className="block truncate text-[11px] text-[var(--vy-text-dim)]">
+                    {selected ? `${photos.length}件表示中` : "開く"}
+                  </span>
                 </span>
               </button>
             );
