@@ -669,21 +669,32 @@ function ChatAreaBase({
   }, [activeChatId]);
 
   const openedChatRef = useRef<string | null>(null);
+  const openedTargetRef = useRef<string | null>(null);
+  const chatOpenedAtRef = useRef(0);
 
-  // 開いた瞬間は常に最新メッセージへ置く。仮想行や画像の高さが後から確定しても、
-  // useVirtualList の bottom 追従が実際の最下端まで補正する。
   useEffect(() => {
-    if (!activeChatId) {
-      openedChatRef.current = null;
-      return;
-    }
-    if (!rows.length || openedChatRef.current === activeChatId) return;
-    if (!hasMeasured) return;
+    openedChatRef.current = null;
+    openedTargetRef.current = null;
+    chatOpenedAtRef.current = performance.now();
+  }, [activeChatId]);
+
+  // トークを開いた瞬間は「未読があれば未読境界、なければ最下部」へ確実に配置する。
+  // チャット切替直後に最新メッセージや未読境界が遅延到着した場合も、ユーザー操作前であれば追従する。
+  useEffect(() => {
+    if (!activeChatId || !rows.length || !hasMeasured) return;
+    const userActedSinceOpen = lastUserScrollIntentAtRef.current > chatOpenedAtRef.current;
+    if (userActedSinceOpen) return;
+
     const hasUnreadRow = Boolean(
       unreadStart && rows.some((row) => row.key === `unread-${unreadStart}`),
     );
+    const targetKey = hasUnreadRow && unreadStart ? `unread-${unreadStart}` : "__bottom__";
+    if (openedChatRef.current === activeChatId && openedTargetRef.current === targetKey) return;
+
     const frame = requestAnimationFrame(() => {
+      if (lastUserScrollIntentAtRef.current > chatOpenedAtRef.current) return;
       openedChatRef.current = activeChatId;
+      openedTargetRef.current = targetKey;
       if (hasUnreadRow && unreadStart) {
         scrollToMessagePosition(unreadStart, { behavior: "auto", center: false }, `unread-${unreadStart}`);
       } else {
@@ -880,7 +891,7 @@ function ChatAreaBase({
         <header
           className={cn(
             "vy-chat-header relative flex items-center gap-2 border-b border-[var(--vy-border)] bg-[var(--vy-surface)] px-3 py-2.5 md:gap-3 md:pr-4",
-            reserveSidebarToggle ? "md:pl-12" : "md:pl-4",
+            reserveSidebarToggle ? "md:pl-16" : "md:pl-4",
           )}
         >
           <button
