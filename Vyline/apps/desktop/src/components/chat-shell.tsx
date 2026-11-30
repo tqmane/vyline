@@ -23,6 +23,7 @@ import { startSerialPoll } from "@/lib/serialPoll";
 import { isDesktopInteraction } from "@/lib/interactionEnvironment";
 import { isComposeMode, useDesignSystemStore } from "@/ui/design-system-store";
 import { KmpAppHost } from "@/ui/kmp-app-host";
+import "@/ui/signal-conversation.css";
 
 function useWideChatLayout(): boolean {
   const [wide, setWide] = useState(() =>
@@ -563,7 +564,7 @@ function ChatShellBase() {
                   )}
 
                 {isWideLayout && dropPreview && (
-                  <div className="pointer-events-none absolute inset-2 z-50 rounded-2xl bg-black/20 backdrop-blur-[2px]">
+                  <div data-vy-pane-drop-preview="true" className="pointer-events-none absolute inset-2 z-50 rounded-2xl bg-black/20 backdrop-blur-[2px]">
                     {previewRects.map((rect, index) => (
                       <div
                         key={`preview-${index}`}

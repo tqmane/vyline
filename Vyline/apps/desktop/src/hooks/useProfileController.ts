@@ -74,7 +74,7 @@ type RichInfo = {
   userType?: number;
 };
 
-export function useProfileController(chat: Chat, confirm: (message: string) => boolean | Promise<boolean> = defaultConfirm) {
+export function useProfileController(chat: Chat, confirm: (message: string) => boolean | Promise<boolean> = defaultConfirm, escapeSuppressed = false) {
   const setProfileDrawer = useStore((s) => s.setProfileDrawer);
   const openChat = useStore((s) => s.openChat);
   const openDirectChatWith = useStore((s) => s.openDirectChatWith);
@@ -180,13 +180,23 @@ export function useProfileController(chat: Chat, confirm: (message: string) => b
     };
   }, [accountId, chat.id, chat.type, streamerMode, chat.isSelf]);
 
+  const escapeStateRef = useRef({ editing, zoomImage, escapeSuppressed });
+  escapeStateRef.current = { editing, zoomImage, escapeSuppressed };
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape" && !zoomImage) setProfileDrawer(false);
+      if (e.key !== "Escape") return;
+      const state = escapeStateRef.current;
+      if (state.zoomImage || state.escapeSuppressed) return;
+      if (state.editing) {
+        if (e.target instanceof HTMLInputElement) return;
+        setEditing(false);
+        return;
+      }
+      setProfileDrawer(false);
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [setProfileDrawer, zoomImage]);
+  }, [setProfileDrawer]);
 
   useEffect(() => {
     if (!accountId || (streamerMode && privacy.avatars && privacy.urls) || chat.isSelf) return;

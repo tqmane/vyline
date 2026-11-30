@@ -604,6 +604,11 @@ function ChatAreaBase({
 
   const panelItems: MenuItem[] = [
     {
+      label: "このトークを再取得",
+      icon: <IconRefresh size={16} />,
+      onClick: () => void refreshCurrentChat(),
+    },
+    {
       label: "メッセージを検索",
       icon: <IconSearch size={16} />,
       onClick: searchController.open,
@@ -740,7 +745,7 @@ function ChatAreaBase({
             <Avatar
               glyph={privacy.avatars ? "•" : chat.avatar}
               color={chat.color}
-              size={40}
+              size={32}
               online={chat.online}
               imageUrl={privacy.avatars ? undefined : chat.avatarUrl}
               icon={!privacy.avatars && chat.isSelf ? <IconMemo size={22} /> : undefined}
@@ -779,6 +784,7 @@ function ChatAreaBase({
             </div>
           )}
           <HeaderButton
+            className="max-sm:hidden"
             label="このトークを再取得"
             disabled={!accountId || demoMode || refreshingChat === refreshKey}
             busy={refreshingChat === refreshKey}
@@ -790,13 +796,20 @@ function ChatAreaBase({
             />
           </HeaderButton>
           <HeaderButton
+            className="max-sm:hidden"
             label="検索"
             active={search.open}
             onClick={search.open ? searchController.close : searchController.open}
           >
             <IconSearch size={19} />
           </HeaderButton>
-          <HeaderButton label="メニュー" onClick={() => updateProfileDrawer(!profileOpen)}>
+          <HeaderButton
+            label="メニュー"
+            onClick={(event) => {
+              const rect = event.currentTarget.getBoundingClientRect();
+              setPanel({ x: rect.right - 224, y: rect.bottom + 8 });
+            }}
+          >
             <IconMore size={19} />
           </HeaderButton>
         </header>
@@ -1104,7 +1117,7 @@ function ChatAreaBase({
         <MessageInput chatId={chat.id} />
 
         {fileDragActive && canDropFiles && (
-          <div className="vy-fade-in pointer-events-none absolute inset-0 z-40 flex flex-col gap-3 bg-[color-mix(in_oklab,var(--vy-bg)_72%,transparent)] p-4 backdrop-blur-sm md:p-6">
+          <div data-vy-file-drop-overlay="true" className="vy-fade-in pointer-events-none absolute inset-0 z-40 flex flex-col gap-3 bg-[color-mix(in_oklab,var(--vy-bg)_72%,transparent)] p-4 backdrop-blur-sm md:p-6">
             {dragHasVisualMedia && (
               <div
                 className={cn(
@@ -1211,13 +1224,15 @@ function HeaderButton({
   active,
   disabled,
   busy,
+  className,
 }: {
   children: React.ReactNode;
   label: string;
-  onClick?: () => void;
+  onClick?: (event: React.MouseEvent<HTMLButtonElement>) => void;
   active?: boolean;
   disabled?: boolean;
   busy?: boolean;
+  className?: string;
 }) {
   return (
     <button
@@ -1233,6 +1248,7 @@ function HeaderButton({
         active
           ? "bg-[color-mix(in_oklab,var(--vy-accent)_18%,transparent)] text-[var(--vy-accent)]"
           : "text-[var(--vy-text-dim)] hover:bg-[var(--vy-surface-2)] hover:text-[var(--vy-text)]",
+        className,
       )}
     >
       {children}

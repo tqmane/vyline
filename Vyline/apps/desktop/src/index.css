@@ -207,12 +207,18 @@ html[data-vy-interaction="mobile"] .vy-message-interaction .vy-partial-copy-text
 /* --- Chat surface pattern --- */
 .vy-chat-surface {
   background-color: var(--vy-chat-bg);
-  background-image: radial-gradient(
-    circle at 1px 1px,
-    color-mix(in oklab, var(--vy-text) 8%, transparent) 1px,
-    transparent 0
-  );
-  background-size: 22px 22px;
+  background-image:
+    radial-gradient(
+      circle at 1px 1px,
+      color-mix(in oklab, var(--vy-text) 5.5%, transparent) 0.8px,
+      transparent 0
+    ),
+    radial-gradient(
+      circle at 15px 17px,
+      color-mix(in oklab, var(--vy-text) 3.5%, transparent) 0.7px,
+      transparent 0
+    );
+  background-size: 28px 28px, 44px 44px;
 }
 .vy-chat-surface[data-pattern="0"] {
   background-image: none;
