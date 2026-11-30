@@ -188,6 +188,7 @@ export function useProfileController(chat: Chat, confirm: (message: string) => b
       const state = escapeStateRef.current;
       if (state.zoomImage || state.escapeSuppressed) return;
       if (state.editing) {
+        if (e.target instanceof HTMLInputElement) return;
         setEditing(false);
         return;
       }
