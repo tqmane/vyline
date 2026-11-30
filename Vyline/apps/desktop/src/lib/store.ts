@@ -2797,9 +2797,17 @@ export const useStore = create<State>()(
 
       setTheme: (t) => set({ theme: { ...t } }),
       updateThemeField: (field, value) =>
-        set((st) => ({
-          theme: { ...st.theme, [field]: value, id: "custom", name: "カスタム" },
-        })),
+        set((st) => {
+          const next = { ...st.theme, [field]: value };
+          const preset = THEME_PRESETS.find(
+            (p) => p.accent === next.accent && p.bg === next.bg && p.msgOut === next.msgOut,
+          );
+          return {
+            theme: preset
+              ? { ...next, id: preset.id, name: preset.name }
+              : { ...next, id: "custom", name: "カスタム" },
+          };
+        }),
       updateSetting: (k, v) => {
         if (Object.prototype.hasOwnProperty.call(BETA_FEATURES, k) && v === true && !hasBetaFeatureConsent(betaFeatureIdForSetting(k))) return;
         if (Object.prototype.hasOwnProperty.call(NONCALL_SETTINGS_DEFAULTS, k) && k !== "linkPreviewMaxUrls" && typeof v !== "boolean") return;
