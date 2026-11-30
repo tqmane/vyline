@@ -1041,15 +1041,26 @@ export const MessageBubble = memo(
           ),
       );
     const displayMessage = isRevoked && message.revokedSnapshot ? message.revokedSnapshot : message;
+    const isRevokedPlaceholderText = (value?: string | null) => {
+      const trimmed = value?.trim();
+      if (!trimmed) return true;
+      return trimmed === "[取り消し]" || trimmed === "取り消し済みのメッセージ";
+    };
     const revokedHistoryText =
       message.history && message.history.length > 0
         ? ([...message.history]
             .reverse()
-            .find((h) => h.state === "normal" || h.state === "edited")
+            .find((h) => (h.state === "normal" || h.state === "edited") && !isRevokedPlaceholderText(h.text))
             ?.text?.trim() ?? null)
         : null;
     const revokedBodyText =
-      revokedFallbackText ?? revokedHistoryText ?? displayMessage.text?.trim() ?? null;
+      (!isRevokedPlaceholderText(message.revokedSnapshot?.text)
+        ? message.revokedSnapshot?.text?.trim()
+        : null) ??
+      (!isRevokedPlaceholderText(revokedFallbackText) ? revokedFallbackText?.trim() : null) ??
+      revokedHistoryText ??
+      (!isRevokedPlaceholderText(displayMessage.text) ? displayMessage.text?.trim() : null) ??
+      null;
     const revokedDisplayMessage =
       displayMessage.kind === "text" ||
       displayMessage.kind === "emoji" ||
@@ -2509,17 +2520,19 @@ export const MessageBubble = memo(
                     : "var(--vy-border)",
               }}
             >
-              <span
-                className={cn(
-                  "absolute right-2 top-2 rounded-full border px-2 py-0.5 text-[0.62rem] font-semibold tracking-wide",
-                  isRevoked && message.authorId === "me"
-                    ? "border-[color-mix(in_oklab,var(--vy-accent)_50%,transparent)] bg-[color-mix(in_oklab,var(--vy-accent)_18%,transparent)] text-[var(--vy-accent)]"
-                    : "border-[var(--vy-border)] bg-[color-mix(in_oklab,var(--vy-text)_10%,transparent)] text-[var(--vy-text-dim)]",
-                )}
-              >
-                取り消し済み
-              </span>
-              <div className="pr-16">{renderBubbleContent(revokedDisplayMessage)}</div>
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <span
+                  className={cn(
+                    "inline-flex items-center rounded-full border px-2 py-0.5 text-[0.62rem] font-semibold tracking-wide",
+                    isRevoked && message.authorId === "me"
+                      ? "border-[color-mix(in_oklab,var(--vy-accent)_50%,transparent)] bg-[color-mix(in_oklab,var(--vy-accent)_18%,transparent)] text-[var(--vy-accent)]"
+                      : "border-[var(--vy-border)] bg-[color-mix(in_oklab,var(--vy-text)_10%,transparent)] text-[var(--vy-text-dim)]",
+                  )}
+                >
+                  取り消し済み
+                </span>
+              </div>
+              <div>{renderBubbleContent(revokedDisplayMessage)}</div>
               <div className="mt-2 flex items-center gap-1.5 text-[0.7rem] text-[var(--vy-text-dim)]">
                 <IconTrash className="h-3.5 w-3.5 shrink-0 opacity-80" />
                 <span>{formatTime(message.createdAt)}</span>

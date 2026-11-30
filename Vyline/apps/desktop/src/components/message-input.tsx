@@ -1345,7 +1345,7 @@ function MessageInputSession({ chatId }: { chatId: string }) {
           onApply={(text) => { if (ownsComposer()) setDraft(chatId, text); }}
         />
       )}
-      <div className="mt-1 flex flex-wrap items-center gap-2 px-1 text-[0.65rem] text-[var(--vy-text-dim)]">
+      <div className="mx-auto mt-1 flex w-full max-w-[52rem] flex-wrap items-center gap-2 px-2 text-[0.65rem] text-[var(--vy-text-dim)]">
         {muteNext && (
           <span className="flex items-center gap-1 rounded-md bg-[color-mix(in_oklab,var(--vy-accent)_15%,transparent)] px-1.5 py-0.5 font-medium text-[var(--vy-accent)]">
             <IconBellOff size={12} />

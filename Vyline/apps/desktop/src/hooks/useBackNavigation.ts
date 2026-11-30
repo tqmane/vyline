@@ -1,23 +1,25 @@
 import { useEffect, useRef } from "react";
 
 type BackEntry = {
-  id: symbol;
+  id: string;
   onBack: () => void;
 };
 
 const stack: BackEntry[] = [];
 let listenerInstalled = false;
-let pendingProgrammaticBacks = 0;
+let seq = 0;
 
-function handlePopState() {
-  if (pendingProgrammaticBacks > 0) {
-    pendingProgrammaticBacks -= 1;
-    return;
-  }
-  const top = stack.pop();
-  if (top) {
-    top.onBack();
-  }
+function handlePopState(event: PopStateEvent) {
+  const top = stack[stack.length - 1];
+  if (!top) return;
+
+  // 現在の履歴エントリが top 自身のものなら戻っていないため無視
+  const stateId = (event.state as { vyBackId?: string } | null)?.vyBackId;
+  if (stateId === top.id) return;
+
+  // ブラウザの戻る操作によって top のエントリから離れたので、最上位のみを 1 段階閉じる
+  stack.pop();
+  top.onBack();
 }
 
 function ensureListener() {
@@ -29,6 +31,8 @@ function ensureListener() {
 /**
  * ブラウザの戻るボタン／Android の戻るジェスチャーでアプリ外へ離脱せず、
  * 開いているモーダル・ドロワー・トーク画面を LIFO 順で 1 段階ずつ閉じるフック。
+ * UI ボタンや Escape で手動クローズした際は履歴を巻き戻さずスタックから取り除くことで、
+ * 非同期 popstate による親モーダル（アルバム等）の誤クローズを防ぐ。
  */
 export function useBackNavigation(active: boolean, onBack: () => void) {
   const onBackRef = useRef(onBack);
@@ -38,17 +42,15 @@ export function useBackNavigation(active: boolean, onBack: () => void) {
     if (!active || typeof window === "undefined") return;
     ensureListener();
 
-    const id = Symbol("vy-back-entry");
+    const id = `vy-back-${++seq}`;
     const entry: BackEntry = {
       id,
       onBack: () => onBackRef.current(),
     };
     stack.push(entry);
 
-    let pushed = false;
     try {
-      window.history.pushState({ ...(window.history.state ?? {}), vyBack: true }, "");
-      pushed = true;
+      window.history.pushState({ ...(window.history.state ?? {}), vyBackId: id }, "");
     } catch {
       // History API unavailable or restricted
     }
@@ -56,15 +58,17 @@ export function useBackNavigation(active: boolean, onBack: () => void) {
     return () => {
       const idx = stack.findIndex((item) => item.id === id);
       if (idx !== -1) {
-        // UI ボタンや Escape で閉じた場合：スタックから取り除き、積んだダミー履歴を静かに巻き戻す
         stack.splice(idx, 1);
-        if (pushed) {
-          pendingProgrammaticBacks += 1;
-          try {
-            window.history.back();
-          } catch {
-            pendingProgrammaticBacks = Math.max(0, pendingProgrammaticBacks - 1);
+        // 履歴スタックの先頭がこのエントリのままなら、replaceState でマークだけ消して
+        // 非同期 popstate による親モーダル巻き込みを防ぐ
+        try {
+          const cur = window.history.state as { vyBackId?: string } | null;
+          if (cur?.vyBackId === id) {
+            const { vyBackId: _removed, ...nextState } = cur;
+            window.history.replaceState(nextState, "");
           }
+        } catch {
+          // ignore
         }
       }
     };

@@ -411,6 +411,9 @@ export function useVirtualList<T>({
       if (!el) return;
       if (opts.center) top = Math.max(0, top - el.clientHeight / 2);
       el.scrollTo({ top, behavior: opts.behavior ?? "smooth" });
+      if ((opts.behavior ?? "smooth") === "auto") {
+        setScrollTop(top);
+      }
     },
     [],
   );
@@ -427,9 +430,20 @@ export function useVirtualList<T>({
       viewportAnchorRef.current = null;
       keepBottomRef.current = false;
       scrollToKey(rowKey, opts);
-      requestAnimationFrame(() => {
-        if (anchorRef.current === anchor) preserveInitialPosition();
-      });
+      const settleAnchor = (remaining: number) => {
+        if (anchorRef.current !== anchor) return;
+        if (elements.current.has(rowKey)) {
+          preserveInitialPosition();
+        } else {
+          scrollToKey(rowKey, { ...opts, behavior: "auto" });
+        }
+        if (remaining > 0) {
+          bottomCorrectionFrameRef.current = requestAnimationFrame(() =>
+            settleAnchor(remaining - 1),
+          );
+        }
+      };
+      bottomCorrectionFrameRef.current = requestAnimationFrame(() => settleAnchor(12));
     },
     [cancelBottomCorrection, preserveInitialPosition, scrollToKey],
   );
