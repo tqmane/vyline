@@ -1137,14 +1137,56 @@ function MessageInputSession({ chatId }: { chatId: string }) {
             className="vy-input-row vy-composer-surface flex items-end gap-1.5 border border-[var(--vy-border)] bg-[var(--vy-surface-2)] px-2 py-1"
           >
             <div className="vy-composer-tools">
-              <PlusMenu chatId={chatId} />
-              <IconButton label="写真を添付" onClick={() => pickFiles("media")}>
+              <PlusMenu
+                chatId={chatId}
+                accessoryItems={[
+                  {
+                    key: "media",
+                    label: "写真・動画を添付",
+                    icon: <IconPhoto size={19} />,
+                    onClick: () => pickFiles("media"),
+                  },
+                  {
+                    key: "file",
+                    label: "ファイルを添付",
+                    icon: <IconPaperclip size={19} />,
+                    onClick: () => pickFiles("file"),
+                  },
+                  {
+                    key: "sticker",
+                    label: "スタンプ・絵文字",
+                    icon: <IconSmile size={19} />,
+                    active: picker,
+                    onClick: () => setPicker((p) => !p),
+                  },
+                  {
+                    key: "mute",
+                    label: muteNext ? "ミュート送信を解除" : "ミュート送信（通知なし）",
+                    icon: <IconBellOff size={18} />,
+                    active: muteNext,
+                    onClick: () => setMuteNext((m) => !m),
+                  },
+                  ...(agentEnabled && draft.trim()
+                    ? [
+                        {
+                          key: "agent",
+                          label: "AIで文章を整える",
+                          icon: <IconSpark size={18} />,
+                          active: agentOpen,
+                          onClick: () => setAgentOpen(true),
+                        },
+                      ]
+                    : []),
+                ]}
+              />
+              <IconButton className="vy-composer-secondary-tool" label="写真を添付" onClick={() => pickFiles("media")}>
                 <IconPhoto size={20} />
               </IconButton>
-              <IconButton label="ファイルを添付" onClick={() => pickFiles("file")}>
+              <IconButton className="vy-composer-secondary-tool" label="ファイルを添付" onClick={() => pickFiles("file")}>
                 <IconPaperclip size={20} />
               </IconButton>
               <IconButton
+                className="vy-composer-secondary-tool"
                 label="スタンプ・絵文字"
                 active={picker}
                 onClick={() => setPicker((p) => !p)}
@@ -1152,6 +1194,7 @@ function MessageInputSession({ chatId }: { chatId: string }) {
                 <IconSmile size={20} />
               </IconButton>
               <IconButton
+                className="vy-composer-secondary-tool"
                 label={
                   muteNext
                     ? "ミュートメッセージ: 有効（通知なしで送信）"
@@ -1164,6 +1207,7 @@ function MessageInputSession({ chatId }: { chatId: string }) {
               </IconButton>
               {agentEnabled && draft.trim() && (
                 <IconButton
+                  className="vy-composer-secondary-tool"
                   label="AIで文章を整える"
                   active={agentOpen}
                   onClick={() => setAgentOpen(true)}
@@ -1288,11 +1332,13 @@ function IconButton({
   label,
   onClick,
   active,
+  className,
 }: {
   children: React.ReactNode;
   label: string;
   onClick: () => void;
   active?: boolean;
+  className?: string;
 }) {
   return (
     <button
@@ -1305,6 +1351,7 @@ function IconButton({
         active
           ? "text-[var(--vy-accent)]"
           : "text-[var(--vy-text-dim)] hover:bg-[color-mix(in_oklab,var(--vy-text)_10%,transparent)] hover:text-[var(--vy-text)]",
+        className,
       )}
     >
       {children}

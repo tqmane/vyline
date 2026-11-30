@@ -604,6 +604,11 @@ function ChatAreaBase({
 
   const panelItems: MenuItem[] = [
     {
+      label: "このトークを再取得",
+      icon: <IconRefresh size={16} />,
+      onClick: () => void refreshCurrentChat(),
+    },
+    {
       label: "メッセージを検索",
       icon: <IconSearch size={16} />,
       onClick: searchController.open,
@@ -779,6 +784,7 @@ function ChatAreaBase({
             </div>
           )}
           <HeaderButton
+            className="max-sm:hidden"
             label="このトークを再取得"
             disabled={!accountId || demoMode || refreshingChat === refreshKey}
             busy={refreshingChat === refreshKey}
@@ -790,6 +796,7 @@ function ChatAreaBase({
             />
           </HeaderButton>
           <HeaderButton
+            className="max-sm:hidden"
             label="検索"
             active={search.open}
             onClick={search.open ? searchController.close : searchController.open}
@@ -1211,6 +1218,7 @@ function HeaderButton({
   active,
   disabled,
   busy,
+  className,
 }: {
   children: React.ReactNode;
   label: string;
@@ -1218,6 +1226,7 @@ function HeaderButton({
   active?: boolean;
   disabled?: boolean;
   busy?: boolean;
+  className?: string;
 }) {
   return (
     <button
@@ -1233,6 +1242,7 @@ function HeaderButton({
         active
           ? "bg-[color-mix(in_oklab,var(--vy-accent)_18%,transparent)] text-[var(--vy-accent)]"
           : "text-[var(--vy-text-dim)] hover:bg-[var(--vy-surface-2)] hover:text-[var(--vy-text)]",
+        className,
       )}
     >
       {children}

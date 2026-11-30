@@ -493,7 +493,7 @@ function SidebarBase() {
       </div>
 
       <div className="vy-sidebar-tools flex items-center gap-2 px-4 pb-3">
-        <div className="flex flex-1 items-center gap-2 rounded-xl bg-[var(--vy-surface-2)] px-3 py-2">
+        <div className="flex flex-1 items-center gap-2 rounded-full border border-transparent bg-[var(--vy-surface-2)] px-4 py-2 transition-colors focus-within:border-[var(--vy-accent)]">
           <IconSearch size={17} className="text-[var(--vy-text-dim)]" />
           <input
             value={query}
@@ -587,10 +587,9 @@ function SidebarBase() {
             className={cn(
               "flex-1 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-[var(--vy-accent)] focus-visible:outline-none",
               tab === t.key
-                ? "text-[var(--vy-accent-contrast)]"
+                ? "vy-sidebar-tab-active text-[var(--vy-accent)]"
                 : "text-[var(--vy-text-dim)] hover:bg-[var(--vy-surface-2)] hover:text-[var(--vy-text)]",
             )}
-            style={tab === t.key ? { background: "var(--vy-accent)" } : undefined}
           >
             {t.label}
           </button>
@@ -870,11 +869,10 @@ const ChatRow = memo(function ChatRow({
         onTouchCancel={onTouchCancel}
         className={cn(
           "vy-sidebar-row relative flex w-full items-center gap-3 rounded-xl px-2.5 py-2.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-[var(--vy-accent)] focus-visible:outline-none",
-          active ? "text-[var(--vy-accent-contrast)]" : "hover:bg-[var(--vy-surface-2)]",
+          active ? "vy-sidebar-row-active" : "hover:bg-[var(--vy-surface-2)]",
           desktopInteraction && "md:cursor-grab md:active:cursor-grabbing",
         )}
         aria-current={active ? "page" : undefined}
-        style={active ? { background: "var(--vy-accent)" } : undefined}
       >
         <span className="relative shrink-0">
           <Avatar
@@ -978,15 +976,9 @@ const ChatRow = memo(function ChatRow({
                 className={cn(
                   "ml-auto flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 text-[0.7rem] font-bold tabular-nums",
                   chat.muted && "opacity-60",
-                  active
-                    ? "bg-[var(--vy-accent-contrast)] text-[var(--vy-accent)]"
-                    : "text-[var(--vy-accent-contrast)]",
+                  "text-[var(--vy-accent-contrast)]",
                 )}
-                style={
-                  active
-                    ? undefined
-                    : { background: chat.muted ? "var(--vy-text-dim)" : "var(--vy-accent)" }
-                }
+                style={{ background: chat.muted ? "var(--vy-text-dim)" : "var(--vy-accent)" }}
               >
                 {chat.unread > 999 ? "999+" : chat.unread}
               </span>

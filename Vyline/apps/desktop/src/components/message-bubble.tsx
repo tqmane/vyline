@@ -1771,11 +1771,18 @@ export const MessageBubble = memo(
       );
     }
 
+    const metaInsideBubble =
+      !isRevoked &&
+      !["sticker", "emoji", "image", "video", "flex", "rich", "location", "file", "contact"].includes(message.kind);
+
     const metaLine = !isRevoked && (
       <div
         className={cn(
-          "mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 px-1 text-[0.7rem] text-[var(--vy-text-dim)]",
-          isMe ? "flex-row-reverse" : "flex-row",
+          "vy-message-meta flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[0.7rem]",
+          metaInsideBubble
+            ? "mt-1 w-full flex-row justify-end text-current opacity-70"
+            : "mt-1 px-1 text-[var(--vy-text-dim)]",
+          !metaInsideBubble && (isMe ? "flex-row-reverse" : "flex-row"),
         )}
       >
         <time>{formatTime(message.createdAt)}</time>
@@ -2636,11 +2643,12 @@ export const MessageBubble = memo(
                 </div>
               )}
               <MessageLinkPreviews message={message} text={showOriginal && message.originalText ? message.originalText : message.text ?? ""} allowFetch={!isRevoked && message.kind === "text"} />
+              {metaInsideBubble ? metaLine : null}
             </div>
             );
           })()}
 
-          {metaLine}
+          {!metaInsideBubble && metaLine}
           {readerList}
           {reactionGroups.length > 0 && !isRevoked && (
             <>
