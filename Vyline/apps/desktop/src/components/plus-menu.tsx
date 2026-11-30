@@ -1,7 +1,8 @@
 import { AlbumModal } from "./album-modal";
 import { GroupInviteReject } from "./group-invite-reject";
 import { requestControllerConfirm } from "@/ui/controller-dialog";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { api } from "@/api/client";
 import { useStore } from "@/lib/store";
 import { mapMember } from "@/lib/mappers";
@@ -905,6 +906,23 @@ export function PlusMenu({
 }) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [menuPosition, setMenuPosition] = useState<{
+    left: number;
+    bottom: number;
+    maxHeight: number;
+  } | null>(null);
+
+  const updateMenuPosition = useCallback(() => {
+    const rect = triggerRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const width = 208;
+    setMenuPosition({
+      left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)),
+      bottom: Math.max(8, window.innerHeight - rect.top + 8),
+      maxHeight: Math.max(120, Math.min(window.innerHeight * 0.7, rect.top - 16)),
+    });
+  }, []);
   const accountId = useStore((s) => s.accountId);
   const chat = useStore((s) => s.chats.find((c) => c.id === chatId));
   const [open, setOpen] = useState(false);
@@ -913,7 +931,8 @@ export function PlusMenu({
   useEffect(() => {
     if (!open) return;
     const closeOutside = (event: PointerEvent) => {
-      if (!wrapRef.current?.contains(event.target as Node)) setOpen(false);
+      const target = event.target as Node;
+      if (!wrapRef.current?.contains(target) && !menuRef.current?.contains(target)) setOpen(false);
     };
     const closeWithEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
@@ -927,6 +946,13 @@ export function PlusMenu({
       document.removeEventListener("keydown", closeWithEscape);
     };
   }, [open]);
+
+  useEffect(() => {
+    if (!open || embedded) return;
+    updateMenuPosition();
+    window.addEventListener("resize", updateMenuPosition);
+    return () => window.removeEventListener("resize", updateMenuPosition);
+  }, [embedded, open, updateMenuPosition]);
 
   const items: {
     key: "schedule" | "ladder" | "poll" | "note" | "album" | "reject";
@@ -953,26 +979,38 @@ export function PlusMenu({
               "flex h-8 w-8 items-center justify-center rounded-full text-lg text-[var(--vy-text-dim)] transition-transform duration-200 hover:bg-[var(--vy-surface-2)] hover:text-[var(--vy-text)]",
               open && "rotate-45 text-[var(--vy-accent)]",
             )}
-            onClick={() => setOpen((p) => !p)}
+            onClick={() => {
+              if (!open) updateMenuPosition();
+              setOpen((p) => !p);
+            }}
             aria-label="メニューを開く"
             aria-expanded={open}
           >
             ＋
           </button>
         )}
-        {(open || embedded) && (
-          <div
-            className={cn(
-              "vy-plus-menu max-h-[70dvh] overflow-x-hidden overflow-y-auto rounded-xl border border-[var(--vy-border)] bg-[var(--vy-surface)]",
-              embedded
-                ? "relative w-full"
-                : "absolute bottom-full left-0 z-[70] mb-2 w-52 shadow-xl",
-            )}
-            role="group"
-            aria-label="作成メニュー"
-            data-native-tools="true"
-            style={{ animation: "vy-pop 0.16s ease-out" }}
-          >
+        {(() => {
+          const menu = (open || embedded) ? (
+            <div
+              ref={menuRef}
+              className={cn(
+                "vy-plus-menu max-h-[70dvh] overflow-x-hidden overflow-y-auto rounded-xl border border-[var(--vy-border)] bg-[var(--vy-surface)]",
+                embedded
+                  ? "relative w-full"
+                  : "fixed z-[70] w-52 shadow-xl",
+              )}
+              role="group"
+              aria-label="作成メニュー"
+              data-native-tools="true"
+              style={embedded
+                ? { animation: "vy-pop 0.16s ease-out" }
+                : {
+                    animation: "vy-pop 0.16s ease-out",
+                    left: menuPosition?.left ?? 8,
+                    bottom: menuPosition?.bottom ?? 8,
+                    maxHeight: menuPosition?.maxHeight ?? "70dvh",
+                  }}
+            >
             {accessoryItems.length > 0 && (
               <>
                 {accessoryItems.map((item) => (
@@ -1025,8 +1063,10 @@ export function PlusMenu({
                 ログイン後に利用できます。
               </p>
             )}
-          </div>
-        )}
+            </div>
+          ) : null;
+          return embedded ? menu : menu ? createPortal(menu, document.body) : null;
+        })()}
       </div>
       {mode === "reject" && accountId && <GroupInviteReject accountId={accountId} chatId={chatId} onClose={() => setMode(null)} />}
       {mode === "schedule" && accountId && (
