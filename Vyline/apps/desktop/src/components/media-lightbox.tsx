@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { IconArrowLeft, IconChevron, IconClose, IconDownload } from "@/components/icons";
+import { IconArrowLeft, IconChevron, IconClose, IconDownload, IconPlus } from "@/components/icons";
 import { downloadUrl } from "@/utils/clipboard";
 import { hideBrokenMedia } from "@/utils/lineMedia";
 import { useControllerPortalTarget } from "@/ui/native-controller-surface";
+import { useBackNavigation } from "@/hooks/useBackNavigation";
 
 function withDownloadQuery(url: string): string {
   if (!url.startsWith("/api/") && !/^https?:\/\//i.test(url)) return url;
@@ -55,7 +56,11 @@ export function MediaLightbox({
     startCenterY: number;
   } | null>(null);
   const moved = useRef(false);
+  const swipeStart = useRef<{ x: number; y: number; pointerId: number } | null>(null);
+  const [swipeDx, setSwipeDx] = useState(0);
   const viewport = useRef<HTMLDivElement>(null);
+
+  useBackNavigation(true, onClose);
 
   const clampView = useCallback((scale: number, x: number, y: number) => {
     const bounds = viewport.current?.getBoundingClientRect();
@@ -70,6 +75,8 @@ export function MediaLightbox({
   const toggleZoom = () => setView((current) => ({ scale: current.scale > 1 ? 1 : 2, x: 0, y: 0 }));
   useEffect(() => {
     setView({ scale: 1, x: 0, y: 0 });
+    setSwipeDx(0);
+    swipeStart.current = null;
   }, [url]);
   useEffect(() => {
     if (!onPrevious && !onNext) return;
@@ -244,7 +251,7 @@ export function MediaLightbox({
               title="拡大"
               className="flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-white/15 disabled:opacity-40"
             >
-              ＋
+              <IconPlus size={14} />
             </button>
           </div>
         )}
@@ -339,7 +346,8 @@ export function MediaLightbox({
             className="flex h-full w-full items-center justify-center border-0 bg-transparent p-0 select-none outline-none focus-visible:ring-2 focus-visible:ring-white"
             style={{
               touchAction: "none",
-              transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`,
+              transform: `translate(${view.scale > 1 ? view.x : swipeDx}px, ${view.y}px) scale(${view.scale})`,
+              transition: swipeStart.current ? "none" : "transform 160ms ease-out",
               cursor: view.scale > 1 ? "grab" : "zoom-in",
             }}
             onClick={(event) => {
@@ -359,7 +367,17 @@ export function MediaLightbox({
             }}
             onPointerDown={(event) => {
               if (event.pointerType === "mouse" && event.button !== 0) return;
-              if (pointers.current.size === 0) moved.current = false;
+              if (pointers.current.size === 0) {
+                moved.current = false;
+                if (viewRef.current.scale <= 1 && (onPrevious || onNext)) {
+                  swipeStart.current = { x: event.clientX, y: event.clientY, pointerId: event.pointerId };
+                } else {
+                  swipeStart.current = null;
+                }
+              } else {
+                swipeStart.current = null;
+                setSwipeDx(0);
+              }
               pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
               try {
                 event.currentTarget.setPointerCapture(event.pointerId);
@@ -377,6 +395,8 @@ export function MediaLightbox({
               pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
               if (Math.abs(dx) + Math.abs(dy) > 2) moved.current = true;
               if (before.length === 2) {
+                swipeStart.current = null;
+                setSwipeDx(0);
                 moved.current = true;
                 const after = [...pointers.current.values()];
                 const oldDistance = Math.hypot(before[0]!.x - before[1]!.x, before[0]!.y - before[1]!.y);
@@ -388,16 +408,41 @@ export function MediaLightbox({
                     current.y + dy / 2,
                   ),
                 );
+              } else if (viewRef.current.scale <= 1 && swipeStart.current?.pointerId === event.pointerId) {
+                const totalDx = event.clientX - swipeStart.current.x;
+                const totalDy = event.clientY - swipeStart.current.y;
+                if (Math.abs(totalDx) > 8 && Math.abs(totalDx) > Math.abs(totalDy)) {
+                  setSwipeDx(Math.max(-160, Math.min(160, totalDx)));
+                }
               } else {
                 setView((current) => clampView(current.scale, current.x + dx, current.y + dy));
               }
             }}
-            onPointerUp={(event) => pointers.current.delete(event.pointerId)}
+            onPointerUp={(event) => {
+              pointers.current.delete(event.pointerId);
+              if (swipeStart.current?.pointerId === event.pointerId && viewRef.current.scale <= 1) {
+                const totalDx = event.clientX - swipeStart.current.x;
+                const totalDy = event.clientY - swipeStart.current.y;
+                swipeStart.current = null;
+                setSwipeDx(0);
+                if (Math.abs(totalDx) >= 56 && Math.abs(totalDx) > Math.abs(totalDy) * 1.2) {
+                  moved.current = true;
+                  if (totalDx > 0 && onPrevious) onPrevious();
+                  else if (totalDx < 0 && onNext) onNext();
+                }
+              }
+            }}
             onPointerCancel={(event) => {
               pointers.current.delete(event.pointerId);
+              swipeStart.current = null;
+              setSwipeDx(0);
               moved.current = true;
             }}
-            onLostPointerCapture={(event) => pointers.current.delete(event.pointerId)}
+            onLostPointerCapture={(event) => {
+              pointers.current.delete(event.pointerId);
+              swipeStart.current = null;
+              setSwipeDx(0);
+            }}
           >
             <img
               key={url}
