@@ -3,19 +3,29 @@ import { mkdir, mkdtemp, open, readdir, rm, statfs } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { VYLINE_DATA_DIR } from "../storage/vylineStorageInfo.js";
 
-/** The old 15,000,000-character base64 limit represented at most 11,250,000 raw bytes. */
-export const MEDIA_SEND_MAX_BYTES = 11_250_000;
-export const MEDIA_SEND_MAX_PREVIEW_BYTES = 1_048_576;
+function parseOptionalByteLimit(raw: string | undefined): number | null {
+  if (!raw || !raw.trim()) return null;
+  const parsed = Number(raw.trim());
+  if (!Number.isSafeInteger(parsed) || parsed < 1) return null;
+  return parsed;
+}
+
+/**
+ * Optional per-item upload limit configured via VYLINE_MEDIA_SEND_MAX_BYTES.
+ * Unset (null) means no artificial file-size cap; staging is bounded by real
+ * disk free space (MEDIA_SEND_FREE_SPACE_FLOOR).
+ */
+export const MEDIA_SEND_MAX_BYTES: number | null = parseOptionalByteLimit(
+  process.env.VYLINE_MEDIA_SEND_MAX_BYTES,
+);
+export const MEDIA_SEND_MAX_PREVIEW_BYTES = 4 * 1024 * 1024;
 export const MEDIA_SEND_MAX_BATCH_ITEMS = 64;
-export const MEDIA_SEND_MAX_BATCH_BYTES = 128 * 1024 * 1024;
-// One 512 MiB note/video upload must still fit; the extra headroom allows one
-// ordinary chat attachment to finish while that slot is staged.
-export const MEDIA_SEND_MAX_STAGED_BYTES = 640 * 1024 * 1024;
 
 const MEDIA_SEND_ROOT = resolve(VYLINE_DATA_DIR, "tmp", "media-send");
 const STALE_UPLOAD_MS = 60 * 60 * 1000;
 const MEDIA_SEND_MAX_WORK_DIRS = 16;
 const MEDIA_SEND_FREE_SPACE_FLOOR = 512 * 1024 * 1024;
+const FREE_SPACE_CHECK_INTERVAL_BYTES = 16 * 1024 * 1024;
 
 export type StagedMediaType = "image" | "video" | "audio" | "file" | "gif";
 
@@ -78,12 +88,8 @@ function withStagingDirectories<T>(work: () => Promise<T>): Promise<T> {
 }
 
 function reserveStagingBytes(bytes: number): void {
-  if (
-    !Number.isSafeInteger(bytes) ||
-    bytes < 1 ||
-    totalStagedBytes + totalReservedBytes + bytes > MEDIA_SEND_MAX_STAGED_BYTES
-  ) {
-    throw new MediaSendUploadError("media staging capacity exceeded", 413);
+  if (!Number.isSafeInteger(bytes) || bytes < 0) {
+    throw new MediaSendUploadError("invalid staging reservation", 400);
   }
   totalReservedBytes += bytes;
 }
@@ -101,11 +107,14 @@ function releaseStagedBytes(bytes: number): void {
   totalStagedBytes = Math.max(0, totalStagedBytes - bytes);
 }
 
-async function assertMediaStagingFreeSpace(): Promise<void> {
+async function assertMediaStagingFreeSpace(additionalBytes = 0): Promise<void> {
   await mkdir(MEDIA_SEND_ROOT, { recursive: true, mode: 0o700 });
   const info = await statfs(MEDIA_SEND_ROOT);
   const available = Number(info.bavail) * Number(info.bsize);
-  if (!Number.isFinite(available) || available - totalReservedBytes < MEDIA_SEND_FREE_SPACE_FLOOR) {
+  if (
+    !Number.isFinite(available) ||
+    available - totalReservedBytes - additionalBytes < MEDIA_SEND_FREE_SPACE_FLOOR
+  ) {
     throw new MediaSendUploadError("media staging disk capacity exceeded", 413);
   }
 }
@@ -150,13 +159,13 @@ function normalizeMetadata(metadata: MediaUploadMetadata): MediaUploadMetadata {
   return result;
 }
 
-function declaredContentLength(request: Request, maxBytes: number): number | null {
+function declaredContentLength(request: Request, maxBytes: number | null): number | null {
   const raw = request.headers.get("content-length");
   if (raw == null) return null;
   if (!/^\d+$/.test(raw)) throw new MediaSendUploadError("invalid Content-Length", 400);
   const parsed = Number(raw);
   if (!Number.isSafeInteger(parsed)) throw new MediaSendUploadError("invalid Content-Length", 400);
-  if (parsed > maxBytes) throw new MediaSendUploadError("file too large", 413);
+  if (maxBytes != null && parsed > maxBytes) throw new MediaSendUploadError("file too large", 413);
   return parsed;
 }
 
@@ -176,30 +185,35 @@ async function writeChunk(
 async function streamRequestBody(
   request: Request,
   path: string,
-  maxBytes: number,
+  maxBytes: number | null,
 ): Promise<number> {
   if (!request.body) throw new MediaSendUploadError("media body required", 400);
   const contentEncoding = request.headers.get("content-encoding");
   if (contentEncoding && contentEncoding.toLowerCase() !== "identity") {
     throw new MediaSendUploadError("encoded media bodies are not supported", 400);
   }
-  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) {
+  if (maxBytes != null && (!Number.isSafeInteger(maxBytes) || maxBytes < 1)) {
     throw new Error("invalid media upload byte limit");
   }
   const declaredBytes = declaredContentLength(request, maxBytes);
   const handle = await open(path, "wx", 0o600);
   const reader = request.body.getReader();
   let total = 0;
+  let nextSpaceCheckAt = FREE_SPACE_CHECK_INTERVAL_BYTES;
   try {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
       if (!value || value.byteLength === 0) continue;
-      if (total + value.byteLength > maxBytes) {
+      if (maxBytes != null && total + value.byteLength > maxBytes) {
         throw new MediaSendUploadError("file too large", 413);
       }
       await writeChunk(handle, value);
       total += value.byteLength;
+      if (total >= nextSpaceCheckAt) {
+        await assertMediaStagingFreeSpace();
+        nextSpaceCheckAt = total + FREE_SPACE_CHECK_INTERVAL_BYTES;
+      }
     }
     if (total === 0) throw new MediaSendUploadError("media body required", 400);
     if (declaredBytes != null && declaredBytes !== total) {
@@ -248,14 +262,16 @@ export async function removeStandaloneMediaUpload(upload: StandaloneMediaUpload)
 export async function stageStandaloneMediaUpload(
   request: Request,
   metadata: MediaUploadMetadata,
-  maxBytes = MEDIA_SEND_MAX_BYTES,
+  maxBytes: number | null = MEDIA_SEND_MAX_BYTES,
 ): Promise<StandaloneMediaUpload> {
   const normalized = normalizeMetadata(metadata);
-  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > MEDIA_SEND_MAX_STAGED_BYTES) {
+  if (maxBytes != null && (!Number.isSafeInteger(maxBytes) || maxBytes < 1)) {
     throw new Error("invalid standalone media byte limit");
   }
+  const declaredBytes = declaredContentLength(request, maxBytes);
+  const reservedBytes = declaredBytes ?? 0;
   await pruneStaleMediaUploads().catch(() => undefined);
-  reserveStagingBytes(maxBytes);
+  reserveStagingBytes(reservedBytes);
   let reservationHeld = true;
   let workDir: string | undefined;
   let committed = false;
@@ -267,19 +283,19 @@ export async function stageStandaloneMediaUpload(
       return directory;
     });
   } catch (error) {
-    releaseReservedBytes(maxBytes);
+    releaseReservedBytes(reservedBytes);
     throw error;
   }
   const path = join(workDir, "media.bin");
   try {
     const sizeBytes = await streamRequestBody(request, path, maxBytes);
-    commitStagedBytes(maxBytes, sizeBytes);
+    commitStagedBytes(reservedBytes, sizeBytes);
     reservationHeld = false;
     committed = true;
     standaloneUploads.set(resolve(workDir), { bytes: sizeBytes, createdAt: Date.now() });
     return { workDir, path, sizeBytes, ...normalized };
   } catch (error) {
-    if (reservationHeld) releaseReservedBytes(maxBytes);
+    if (reservationHeld) releaseReservedBytes(reservedBytes);
     if (committed) releaseStagedBytes(standaloneUploads.get(resolve(workDir))?.bytes ?? 0);
     standaloneUploads.delete(resolve(workDir));
     await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
@@ -300,7 +316,7 @@ export async function createMediaBatchUpload(
   chatMid: string,
   expectedItems: number,
   mute = false,
-): Promise<{ uploadId: string; maxItemBytes: number }> {
+): Promise<{ uploadId: string; maxItemBytes: number | null }> {
   if (!chatMid) throw new MediaSendUploadError("chatMid required", 400);
   if (typeof mute !== "boolean") throw new MediaSendUploadError("mute must be a boolean", 400);
   if (
@@ -342,6 +358,7 @@ export async function stageMediaBatchItem(
   index: number,
   request: Request,
   metadata: MediaUploadMetadata,
+  maxBytes: number | null = MEDIA_SEND_MAX_BYTES,
 ): Promise<{ receivedBytes: number; receivedItems: number; expectedItems: number }> {
   const session = getSession(accountId, uploadId);
   if (session.state !== "open") throw new MediaSendUploadError("media batch is completing", 409);
@@ -353,23 +370,21 @@ export async function stageMediaBatchItem(
   }
   const normalized = normalizeMetadata(metadata);
   const path = join(session.workDir, `item-${String(index).padStart(4, "0")}.bin`);
-  const batchRemaining = MEDIA_SEND_MAX_BATCH_BYTES - session.stagedBytes - session.reservedBytes;
-  const globalRemaining = MEDIA_SEND_MAX_STAGED_BYTES - totalStagedBytes - totalReservedBytes;
-  const itemLimit = Math.min(MEDIA_SEND_MAX_BYTES, batchRemaining, globalRemaining);
-  if (itemLimit < 1) throw new MediaSendUploadError("media staging capacity exceeded", 413);
+  const declaredBytes = declaredContentLength(request, maxBytes);
+  const reservedBytes = declaredBytes ?? 0;
   // Reserve synchronously before the first await. Concurrent PUTs for the same
   // batch must observe each other's bytes and item index immediately.
-  reserveStagingBytes(itemLimit);
-  session.reservedBytes += itemLimit;
+  reserveStagingBytes(reservedBytes);
+  session.reservedBytes += reservedBytes;
   session.updatedAt = Date.now();
   let reservationHeld = true;
   session.writing.add(index);
   try {
     await assertMediaStagingFreeSpace();
-    const sizeBytes = await streamRequestBody(request, path, itemLimit);
-    commitStagedBytes(itemLimit, sizeBytes);
+    const sizeBytes = await streamRequestBody(request, path, maxBytes);
+    commitStagedBytes(reservedBytes, sizeBytes);
     reservationHeld = false;
-    session.reservedBytes -= itemLimit;
+    session.reservedBytes = Math.max(0, session.reservedBytes - reservedBytes);
     session.stagedBytes += sizeBytes;
     session.updatedAt = Date.now();
     session.items.set(index, { path, sizeBytes, ...normalized });
@@ -380,8 +395,8 @@ export async function stageMediaBatchItem(
     };
   } catch (error) {
     if (reservationHeld) {
-      releaseReservedBytes(itemLimit);
-      session.reservedBytes = Math.max(0, session.reservedBytes - itemLimit);
+      releaseReservedBytes(reservedBytes);
+      session.reservedBytes = Math.max(0, session.reservedBytes - reservedBytes);
     }
     await rm(path, { force: true }).catch(() => undefined);
     throw error;
@@ -409,21 +424,20 @@ export async function stageMediaBatchItemPreview(
     throw new MediaSendUploadError("media batch item preview already uploaded", 409);
   }
   const path = join(session.workDir, `item-${String(index).padStart(4, "0")}-preview.jpg`);
-  const batchRemaining = MEDIA_SEND_MAX_BATCH_BYTES - session.stagedBytes - session.reservedBytes;
-  const globalRemaining = MEDIA_SEND_MAX_STAGED_BYTES - totalStagedBytes - totalReservedBytes;
-  const previewLimit = Math.min(MEDIA_SEND_MAX_PREVIEW_BYTES, batchRemaining, globalRemaining);
-  if (previewLimit < 1) throw new MediaSendUploadError("media staging capacity exceeded", 413);
-  reserveStagingBytes(previewLimit);
-  session.reservedBytes += previewLimit;
+  const previewLimit = MEDIA_SEND_MAX_PREVIEW_BYTES;
+  const declaredBytes = declaredContentLength(request, previewLimit);
+  const reservedBytes = declaredBytes ?? previewLimit;
+  reserveStagingBytes(reservedBytes);
+  session.reservedBytes += reservedBytes;
   session.updatedAt = Date.now();
   let reservationHeld = true;
   session.writing.add(index);
   try {
     await assertMediaStagingFreeSpace();
     const previewBytes = await streamRequestBody(request, path, previewLimit);
-    commitStagedBytes(previewLimit, previewBytes);
+    commitStagedBytes(reservedBytes, previewBytes);
     reservationHeld = false;
-    session.reservedBytes -= previewLimit;
+    session.reservedBytes = Math.max(0, session.reservedBytes - reservedBytes);
     session.stagedBytes += previewBytes;
     session.updatedAt = Date.now();
     item.previewPath = path;
@@ -431,8 +445,8 @@ export async function stageMediaBatchItemPreview(
     return { previewBytes };
   } catch (error) {
     if (reservationHeld) {
-      releaseReservedBytes(previewLimit);
-      session.reservedBytes = Math.max(0, session.reservedBytes - previewLimit);
+      releaseReservedBytes(reservedBytes);
+      session.reservedBytes = Math.max(0, session.reservedBytes - reservedBytes);
     }
     await rm(path, { force: true }).catch(() => undefined);
     throw error;

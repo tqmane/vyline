@@ -1088,35 +1088,14 @@ describe("accepted local sends request latest", () => {
     });
   }
 
-  it("rejects oversized media before inserting any row or emitting latest", async () => {
-    const messageArrays: State["messages"][] = [];
-    const unsubscribe = useStore.subscribe((state, before) => {
-      if (state.messages !== before.messages) messageArrays.push(state.messages);
-    });
-    try {
-      await useStore
-        .getState()
-        .sendImageFile(
-          chatId,
-          new File([new Uint8Array(11_000_001)], "large.png", { type: "image/png" }),
-        );
-      expect(alerts).toEqual(["ファイルが大きすぎます（11MB まで）"]);
-      expect(messageArrays.flat()).toHaveLength(0);
-      expect(observed).toHaveLength(0);
-      expect(apiCalls).toBe(0);
-      expect(URL.createObjectURL).not.toHaveBeenCalled();
-    } finally {
-      unsubscribe();
-    }
-  });
-
-  it("accepts media exactly at the existing 11,000,000-byte limit", async () => {
+  it("accepts large media (>11MB / 30MB+) without an artificial client-side size cap", async () => {
     const operation = useStore
       .getState()
       .sendImageFile(
         chatId,
-        new File([new Uint8Array(11_000_000)], "limit.png", { type: "image/png" }),
+        new File([new Uint8Array(32 * 1024 * 1024)], "large-video.mp4", { type: "video/mp4" }),
       );
+    await flushSend();
     expect(observed).toHaveLength(1);
     expect(apiCalls).toBe(1);
     finish({ ok: false, error: "synthetic rejection" });
@@ -1125,7 +1104,7 @@ describe("accepted local sends request latest", () => {
     expect(observed).toHaveLength(1);
   });
 
-  for (const outcome of ["accepted", "oversized", "account changed"] as const) {
+  for (const outcome of ["accepted", "account changed"] as const) {
     it(`waits for compression before media acceptance (${outcome})`, async () => {
       const bitmapDescriptor = Object.getOwnPropertyDescriptor(globalThis, "createImageBitmap");
       const documentDescriptor = Object.getOwnPropertyDescriptor(globalThis, "document");
@@ -1155,12 +1134,11 @@ describe("accepted local sends request latest", () => {
         useStore.setState({
           settings: { ...useStore.getState().settings, highQualityImages: false, alwaysMuteMessages: true },
         });
-        // The original is oversized, but only the compressed payload determines acceptance.
         operation = useStore
           .getState()
           .sendImageFile(
             chatId,
-            new File([new Uint8Array(11_000_001)], "large.png", { type: "image/png" }),
+            new File([new Uint8Array(12 * 1024 * 1024)], "large.png", { type: "image/png" }),
           );
         await started;
         expect(useStore.getState().messages).toHaveLength(0);
@@ -1169,10 +1147,7 @@ describe("accepted local sends request latest", () => {
         useStore.setState({ settings: { ...useStore.getState().settings, alwaysMuteMessages: false } });
         if (outcome === "account changed")
           useStore.setState({ accountId: "account-other-fixture" });
-        const compressed = new Blob(
-          [outcome === "oversized" ? new Uint8Array(11_000_001) : "small compressed fixture"],
-          { type: "image/jpeg" },
-        );
+        const compressed = new Blob(["small compressed fixture"], { type: "image/jpeg" });
         completeCompression(compressed);
         await flushSend();
         if (outcome === "accepted") {
@@ -1191,9 +1166,7 @@ describe("accepted local sends request latest", () => {
           expect(apiCalls).toBe(0);
           expect(URL.createObjectURL).not.toHaveBeenCalled();
         }
-        expect(alerts).toEqual(
-          outcome === "oversized" ? ["画像が大きすぎます（圧縮後も 11MB 超）"] : [],
-        );
+        expect(alerts).toEqual([]);
       } finally {
         completeCompression?.(new Blob([]));
         finish({ ok: false, error: "synthetic cleanup" });

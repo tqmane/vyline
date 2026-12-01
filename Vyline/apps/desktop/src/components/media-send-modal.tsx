@@ -24,8 +24,8 @@ type MediaSendModalProps = {
   items: PendingMediaItem[];
   caption: string;
   onCaptionChange: (value: string) => void;
-  compressImages: boolean;
-  onCompressImagesChange: (compress: boolean) => void;
+  highQualityMedia: boolean;
+  onHighQualityMediaChange: (highQuality: boolean) => void;
   sendAsFiles: boolean;
   onSendAsFilesChange: (asFiles: boolean) => void;
   mute: boolean;
@@ -43,8 +43,8 @@ export function MediaSendModal({
   items,
   caption,
   onCaptionChange,
-  compressImages,
-  onCompressImagesChange,
+  highQualityMedia,
+  onHighQualityMediaChange,
   sendAsFiles,
   onSendAsFilesChange,
   mute,
@@ -61,7 +61,6 @@ export function MediaSendModal({
   const [modalDragging, setModalDragging] = useState(false);
   const dragDepthRef = useRef(0);
 
-  const hasImages = items.some((item) => item.kind === "image");
   const hasVisualMedia = items.some((item) => item.kind === "image" || item.kind === "video");
 
   const title = (() => {
@@ -300,17 +299,17 @@ export function MediaSendModal({
                 <span>ファイルとして送信（無圧縮）</span>
               </label>
             )}
-            {hasImages && !sendAsFiles && (
+            {hasVisualMedia && !sendAsFiles && (
               <label className="flex cursor-pointer items-center gap-2 select-none">
                 <input
                   type="checkbox"
-                  checked={compressImages}
+                  checked={highQualityMedia}
                   disabled={sending}
-                  onChange={(e) => onCompressImagesChange(e.target.checked)}
+                  onChange={(e) => onHighQualityMediaChange(e.target.checked)}
                   className="h-4 w-4 rounded accent-[var(--vy-accent)]"
                 />
                 <IconPhoto size={14} className="text-[var(--vy-text-dim)]" />
-                <span>画像を圧縮して高速送信</span>
+                <span>高画質で送信</span>
               </label>
             )}
             <button
