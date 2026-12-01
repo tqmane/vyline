@@ -325,7 +325,7 @@ export const demoSettings: Settings = {
   bubbleTail: true,
   showStatusMessage: true,
   showBackground: false,
-  highQualityImages: false,
+  highQualityImages: true,
   proxyEnabled: false,
   proxyUrl: "",
   notificationsEnabled: true,

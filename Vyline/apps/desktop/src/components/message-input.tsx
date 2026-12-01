@@ -199,8 +199,8 @@ function MessageInputSession({ chatId }: { chatId: string }) {
   const taRef = useRef<HTMLTextAreaElement>(null);
   const [pendingMedia, setPendingMedia] = useState<PendingMediaItem[]>([]);
   const [mediaCaption, setMediaCaption] = useState("");
-  const [compressImages, setCompressImages] = useState(
-    () => !useStore.getState().settings.highQualityImages,
+  const [highQualityMedia, setHighQualityMedia] = useState(
+    () => useStore.getState().settings.highQualityImages,
   );
   const [sendAsFiles, setSendAsFiles] = useState(false);
   const [composerDragging, setComposerDragging] = useState(false);
@@ -434,7 +434,7 @@ function MessageInputSession({ chatId }: { chatId: string }) {
     const isFresh = pendingMediaRef.current.length === 0;
     if (isFresh) {
       setSendAsFiles(forceFile);
-      setCompressImages(!useStore.getState().settings.highQualityImages);
+      setHighQualityMedia(useStore.getState().settings.highQualityImages);
     }
     setPendingMedia((prev) => [
       ...prev,
@@ -486,7 +486,7 @@ function MessageInputSession({ chatId }: { chatId: string }) {
     const mute = muteNext;
     const captionText = mediaCaption.trim();
     const asFiles = sendAsFiles;
-    const shouldCompressImages = compressImages && !asFiles;
+    const shouldCompressImages = !highQualityMedia && !asFiles;
     setMuteNext(alwaysMuteMessages);
     setSendingMediaBatch(true);
     const selected = [...pendingMedia];
@@ -554,20 +554,14 @@ function MessageInputSession({ chatId }: { chatId: string }) {
               ? { blob: item.file, mime: item.file.type || "application/octet-stream" }
               : await compressImageFile(item.file);
           if (!accountContext.isCurrent()) return;
-          if (prepared.blob.size > 11_000_000) {
-            throw new Error(
-              prepared.blob === item.file
-                ? `ファイルが大きすぎます: ${item.file.name}`
-                : `画像が大きすぎます（圧縮後も 11MB 超）: ${item.file.name}`,
-            );
-          }
+
           const filename =
             effectiveKind === "image" &&
             prepared.mime === "image/jpeg" &&
             prepared.blob !== item.file
               ? `${(item.file.name || "image").replace(/\.[^.]+$/, "")}.jpg`
               : item.file.name || (effectiveKind === "video" ? "video.mp4" : "image.jpg");
-          const videoMeta = effectiveKind === "video" ? await extractVideoMetadata(item.file) : {};
+          const videoMeta = effectiveKind === "video" ? await extractVideoMetadata(item.file, { highQuality: highQualityMedia }) : {};
           if (!accountContext.isCurrent()) return;
           yield {
             body: prepared.blob,
@@ -1107,8 +1101,8 @@ function MessageInputSession({ chatId }: { chatId: string }) {
               items={pendingMedia}
               caption={mediaCaption}
               onCaptionChange={setMediaCaption}
-              compressImages={compressImages}
-              onCompressImagesChange={setCompressImages}
+              highQualityMedia={highQualityMedia}
+              onHighQualityMediaChange={setHighQualityMedia}
               sendAsFiles={sendAsFiles}
               onSendAsFilesChange={setSendAsFiles}
               mute={muteNext}

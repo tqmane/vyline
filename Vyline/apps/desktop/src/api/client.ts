@@ -282,7 +282,7 @@ async function sendMediaBatchRequest(
   const start = await request<{
     ok: boolean;
     uploadId?: string;
-    maxItemBytes?: number;
+    maxItemBytes?: number | null;
     error?: string;
   }>("POST", `/line/${accountId}/send-media-batch/start`, {
     chatMid,

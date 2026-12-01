@@ -1,12 +1,12 @@
 /**
  * utils/compressImage.ts — 送信画像のクライアント側圧縮
  *
- * LINE 本体同様、長辺 2048px に縮小し JPEG(0.85) で送る。
+ * LINE 本体同様、長辺 4096px・JPEG(0.92) で高画質を維持しつつ圧縮して送る。
  * 非画像・GIF（アニメ）・デコード失敗時は元ファイルのまま返す。
  */
 
-export const IMAGE_MAX_DIMENSION = 2048;
-export const IMAGE_QUALITY = 0.85;
+export const IMAGE_MAX_DIMENSION = 4096;
+export const IMAGE_QUALITY = 0.92;
 
 export async function compressImageFile(
   file: File,
