@@ -99,22 +99,44 @@ if (process.env.VYLINE_MEDIA_SEND_TEST_CHILD !== "1") {
     expect(await fs.stat(upload.path).catch(() => null)).toBeNull();
   });
 
-  test("rejects a streamed body at the old base64 limit's equivalent raw byte count", async () => {
+  test("accepts large streamed videos (30 MiB+) without an artificial 11 MB cap and enforces explicit limits", async () => {
+    const targetBytes = 32 * 1024 * 1024;
+    const chunkSize = 1024 * 1024;
     let emitted = 0;
-    const body = new ReadableStream<Uint8Array>({
+    const largeBody = new ReadableStream<Uint8Array>({
       pull(controller) {
-        if (emitted > staging.MEDIA_SEND_MAX_BYTES) {
+        if (emitted >= targetBytes) {
           controller.close();
           return;
         }
-        controller.enqueue(new Uint8Array(Math.min(1024 * 1024, staging.MEDIA_SEND_MAX_BYTES + 1)));
-        emitted += 1024 * 1024;
+        controller.enqueue(new Uint8Array(chunkSize));
+        emitted += chunkSize;
+      },
+    });
+    const upload = await staging.stageStandaloneMediaUpload(
+      new Request("http://localhost/upload", { method: "POST", body: largeBody }),
+      { mimeType: "video/mp4", filename: "large-32mb.mp4", mediaType: "video" },
+    );
+    expect(upload.sizeBytes).toBe(targetBytes);
+    await staging.removeStandaloneMediaUpload(upload);
+
+    // Explicit maxBytes limit is still enforced with HTTP 413.
+    let explicitEmitted = 0;
+    const boundedBody = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (explicitEmitted > 4096) {
+          controller.close();
+          return;
+        }
+        controller.enqueue(new Uint8Array(2048));
+        explicitEmitted += 2048;
       },
     });
     await expect(
       staging.stageStandaloneMediaUpload(
-        new Request("http://localhost/upload", { method: "POST", body }),
+        new Request("http://localhost/upload", { method: "POST", body: boundedBody }),
         {},
+        3000,
       ),
     ).rejects.toMatchObject({ status: 413 });
   });
@@ -149,7 +171,7 @@ if (process.env.VYLINE_MEDIA_SEND_TEST_CHILD !== "1") {
     ).rejects.toMatchObject({ status: 404 });
   });
 
-  test("serializes byte reservations across concurrent batch item PUTs", async () => {
+  test("allows concurrent batch item PUTs without an artificial 128 MiB batch cap", async () => {
     const batch = await staging.createMediaBatchUpload("parallel-account", "parallel-chat", 13);
     let releaseBodies!: () => void;
     const bodyGate = new Promise<void>((resolve) => {
@@ -179,10 +201,7 @@ if (process.env.VYLINE_MEDIA_SEND_TEST_CHILD !== "1") {
     await Bun.sleep(100);
     releaseBodies();
     const settled = await settledPromise;
-    expect(settled.filter((result) => result.status === "fulfilled")).toHaveLength(12);
-    const rejected = settled.filter((result) => result.status === "rejected");
-    expect(rejected).toHaveLength(1);
-    expect((rejected[0] as PromiseRejectedResult).reason).toMatchObject({ status: 413 });
+    expect(settled.filter((result) => result.status === "fulfilled")).toHaveLength(13);
     await staging.removeMediaBatchUpload("parallel-account", batch.uploadId, true);
   });
 

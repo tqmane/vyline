@@ -537,7 +537,7 @@ const routes: Array<[string, Method, OpSpec]> = [
       responses: {
         "200": okRes(),
         "400": { description: "メタデータまたはbody不備" },
-        "413": { description: "11,250,000 bytes超過" },
+        "413": { description: "空き容量不足または上限超過" },
       },
     },
   ],
@@ -591,7 +591,7 @@ const routes: Array<[string, Method, OpSpec]> = [
       responses: {
         "200": jsonRes("disk staging完了"),
         "400": { description: "index/body不備" },
-        "413": { description: "11,250,000 bytes超過" },
+        "413": { description: "空き容量不足または上限超過" },
       },
     },
   ],

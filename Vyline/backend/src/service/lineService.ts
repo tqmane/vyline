@@ -4936,7 +4936,15 @@ export type MediaBatchItem = {
 
 /** スクショ／画像など E2EE メディア送信 */
 /** メディア送信は E2EE 鍵整備 + OBS アップロード + プレビューで時間がかかるため通常より長め */
-const MEDIA_SEND_TIMEOUT_MS = 90_000;
+const MEDIA_SEND_TIMEOUT_MS = Number(process.env.VYLINE_MEDIA_SEND_TIMEOUT_MS ?? 10 * 60_000);
+const MEDIA_SEND_MAX_TIMEOUT_MS = 2 * 60 * 60_000;
+
+function computeMediaSendTimeoutMs(totalBytes: number, itemCount = 1): number {
+  const byItems = MEDIA_SEND_TIMEOUT_MS * Math.max(1, itemCount);
+  // Allow at least ~256 KiB/s sustained upload throughput for large videos.
+  const byBytes = Math.ceil(Math.max(0, totalBytes) / (256 * 1024)) * 1000;
+  return Math.min(MEDIA_SEND_MAX_TIMEOUT_MS, Math.max(MEDIA_SEND_TIMEOUT_MS, byItems, byBytes));
+}
 const MEDIA_FLOW_REQSEQ = 1;
 const mediaFlowCache = new Map<string, { flowMap: Record<string, number>; expiresAt: number }>();
 const configuredMediaSendConcurrency = Number(process.env.VYLINE_MEDIA_SEND_CONCURRENCY ?? 1);
@@ -5239,7 +5247,7 @@ export async function sendMedia(
           throw err;
         }
       },
-      { timeoutMs: MEDIA_SEND_TIMEOUT_MS, abortOnTimeout: true },
+      { timeoutMs: computeMediaSendTimeoutMs(source.sizeBytes, 1), abortOnTimeout: true },
     ),
   );
 }
@@ -5559,9 +5567,9 @@ export async function sendMediaBatch(
         return { count, messageIds };
       },
       {
-        timeoutMs: Math.min(
-          300_000,
-          Math.max(MEDIA_SEND_TIMEOUT_MS, MEDIA_SEND_TIMEOUT_MS * items.length),
+        timeoutMs: computeMediaSendTimeoutMs(
+          items.reduce((sum, item) => sum + item.sizeBytes, 0),
+          items.length,
         ),
         abortOnTimeout: true,
       },

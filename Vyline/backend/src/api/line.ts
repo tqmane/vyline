@@ -201,8 +201,6 @@ lineRouter.route("/", linkPreviewRouter);
 lineRouter.route("/", createSocialRouter(socialService));
 lineRouter.route("/:accountId/recordings", recordingRouter);
 
-const IMAGE_UPLOAD_MAX_BYTES = 32 * 1024 * 1024;
-const LARGE_CONTENT_UPLOAD_MAX_BYTES = 512 * 1024 * 1024;
 
 function stagedUploadFile(
   upload: Awaited<ReturnType<typeof stageStandaloneMediaUpload>>,
@@ -412,7 +410,6 @@ lineRouter.post("/:accountId/notes/media/:type", async (c) => {
     upload = await stageStandaloneMediaUpload(
       c.req.raw,
       mediaUploadMetadata(c),
-      type === "video" ? LARGE_CONTENT_UPLOAD_MAX_BYTES : IMAGE_UPLOAD_MAX_BYTES,
     );
     return c.json(
       await uploadNoteMedia(
@@ -437,7 +434,6 @@ lineRouter.post("/:accountId/notes/comment-image", async (c) => {
     upload = await stageStandaloneMediaUpload(
       c.req.raw,
       mediaUploadMetadata(c),
-      IMAGE_UPLOAD_MAX_BYTES,
     );
     return c.json(await uploadNoteCommentImage(client, stagedUploadFile(upload, "image/jpeg")));
   } catch (err) {
@@ -611,7 +607,6 @@ lineRouter.post("/:accountId/albums/:albumId/media", async (c) => {
     upload = await stageStandaloneMediaUpload(
       c.req.raw,
       mediaUploadMetadata(c),
-      LARGE_CONTENT_UPLOAD_MAX_BYTES,
     );
     const contentType = upload.mimeType;
     return c.json(
@@ -2076,7 +2071,6 @@ lineRouter.post("/:accountId/profile/image", async (c) => {
     upload = await stageStandaloneMediaUpload(
       c.req.raw,
       mediaUploadMetadata(c),
-      IMAGE_UPLOAD_MAX_BYTES,
     );
     const result = await updateMyProfileImage(accountId, stagedUploadFile(upload, "image/jpeg"));
     return c.json({ ok: true, ...result });
@@ -2096,7 +2090,6 @@ lineRouter.post("/:accountId/profile/background", async (c) => {
     upload = await stageStandaloneMediaUpload(
       c.req.raw,
       mediaUploadMetadata(c),
-      IMAGE_UPLOAD_MAX_BYTES,
     );
     const result = await updateMyProfileBackground(
       accountId,
@@ -2157,7 +2150,6 @@ lineRouter.post("/:accountId/chats/:chatMid/picture", async (c) => {
     upload = await stageStandaloneMediaUpload(
       c.req.raw,
       mediaUploadMetadata(c),
-      IMAGE_UPLOAD_MAX_BYTES,
     );
     const result = await updateChatPicture(
       accountId,
