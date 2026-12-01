@@ -7,14 +7,21 @@
 
 export const VIDEO_PREVIEW_MAX_DIMENSION = 480;
 export const VIDEO_PREVIEW_QUALITY = 0.8;
-const VIDEO_METADATA_TIMEOUT_MS = 4_000;
+export const VIDEO_PREVIEW_HQ_MAX_DIMENSION = 1280;
+export const VIDEO_PREVIEW_HQ_QUALITY = 0.92;
+const VIDEO_METADATA_TIMEOUT_MS = 15_000;
 
 export interface ExtractedVideoMetadata {
   durationMs?: number;
   preview?: Blob;
 }
 
-export async function extractVideoMetadata(file: File): Promise<ExtractedVideoMetadata> {
+export async function extractVideoMetadata(
+  file: File,
+  opts?: { highQuality?: boolean },
+): Promise<ExtractedVideoMetadata> {
+  const maxDimension = opts?.highQuality ? VIDEO_PREVIEW_HQ_MAX_DIMENSION : VIDEO_PREVIEW_MAX_DIMENSION;
+  const previewQuality = opts?.highQuality ? VIDEO_PREVIEW_HQ_QUALITY : VIDEO_PREVIEW_QUALITY;
   if (typeof document === "undefined" || typeof URL === "undefined" || !URL.createObjectURL) {
     return {};
   }
@@ -56,7 +63,7 @@ export async function extractVideoMetadata(file: File): Promise<ExtractedVideoMe
           cleanup(durationMs != null ? { durationMs } : {});
           return;
         }
-        const scale = Math.min(1, VIDEO_PREVIEW_MAX_DIMENSION / Math.max(vw, vh));
+        const scale = Math.min(1, maxDimension / Math.max(vw, vh));
         const width = Math.max(1, Math.round(vw * scale));
         const height = Math.max(1, Math.round(vh * scale));
         const canvas = document.createElement("canvas");
@@ -76,7 +83,7 @@ export async function extractVideoMetadata(file: File): Promise<ExtractedVideoMe
             });
           },
           "image/jpeg",
-          VIDEO_PREVIEW_QUALITY,
+          previewQuality,
         );
       } catch {
         cleanup(durationMs != null ? { durationMs } : {});

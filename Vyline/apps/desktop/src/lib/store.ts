@@ -960,7 +960,7 @@ export const useStore = create<State>()(
         bubbleTail: true,
         showStatusMessage: true,
         showBackground: true,
-        highQualityImages: false,
+        highQualityImages: true,
         proxyEnabled: false,
         proxyUrl: "",
         notificationsEnabled: true,
@@ -1418,7 +1418,7 @@ export const useStore = create<State>()(
             bubbleTail: true,
             showStatusMessage: true,
             showBackground: true,
-            highQualityImages: false,
+            highQualityImages: true,
             proxyEnabled: false,
             proxyUrl: "",
             notificationsEnabled: true,
@@ -2123,19 +2123,11 @@ export const useStore = create<State>()(
         // media must not briefly insert a row or take timeline scroll ownership.
         let blob: Blob;
         let mime: string;
+        const highQuality = get().settings.highQualityImages;
         try {
-          const highQuality = get().settings.highQualityImages;
           ({ blob, mime } = highQuality
             ? { blob: file, mime: file.type || "application/octet-stream" }
             : await compressImageFile(file));
-          if (blob.size > 11_000_000) {
-            window.alert(
-              blob === file
-                ? "ファイルが大きすぎます（11MB まで）"
-                : "画像が大きすぎます（圧縮後も 11MB 超）",
-            );
-            return;
-          }
         } catch {
           return;
         }
@@ -2179,7 +2171,7 @@ export const useStore = create<State>()(
             !isVideo && mime === "image/jpeg" && blob !== file
               ? `${(file.name || "image").replace(/\.[^.]+$/, "")}.jpg`
               : file.name || (isVideo ? "video.mp4" : "image.jpg");
-          const videoMeta = isVideo ? await extractVideoMetadata(file) : {};
+          const videoMeta = isVideo ? await extractVideoMetadata(file, { highQuality }) : {};
           if (get().accountId !== accountId) {
             removeOptimistic();
             return;
