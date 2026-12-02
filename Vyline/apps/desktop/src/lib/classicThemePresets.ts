@@ -14,7 +14,12 @@ const foundTelegramNight = BASE_THEME_PRESETS.find((preset) => preset.id === "te
 if (!foundTelegramNight) throw new Error("telegram-night preset is missing");
 const baseTelegramNight: VyTheme = foundTelegramNight;
 
+const foundLineDark = BASE_THEME_PRESETS.find((preset) => preset.id === "line-dark");
+if (!foundLineDark) throw new Error("line-dark preset is missing");
+const baseLineDark: VyTheme = foundLineDark;
+
 export const FACTORY_TELEGRAM_NIGHT = baseTelegramNight;
+export const FACTORY_LINE_DARK = baseLineDark;
 
 export const SIGNAL_TELEGRAM_NIGHT: VyTheme = {
   ...baseTelegramNight,
@@ -34,9 +39,30 @@ export const SIGNAL_TELEGRAM_NIGHT: VyTheme = {
   chatBg: "#121212",
 };
 
+export const REFINED_LINE_DARK: VyTheme = {
+  ...baseLineDark,
+  accent: "#06c755",
+  accentContrast: "#04220f",
+  bg: "#0e1013",
+  surface: "#17191d",
+  surface2: "#22252b",
+  sidebar: "#17191d",
+  text: "#f3f4f6",
+  textDim: "#9ca3af",
+  border: "rgba(255,255,255,0.09)",
+  msgIn: "#252830",
+  msgOut: "#1d5e3a",
+  msgInText: "#f3f4f6",
+  msgOutText: "#f4fbf6",
+  chatBg: "#111317",
+};
+
 export const THEME_PRESETS: VyTheme[] = [
   SIGNAL_TELEGRAM_NIGHT,
-  ...BASE_THEME_PRESETS.filter((preset) => preset.id !== "telegram-night"),
+  REFINED_LINE_DARK,
+  ...BASE_THEME_PRESETS.filter(
+    (preset) => preset.id !== "telegram-night" && preset.id !== "line-dark",
+  ),
 ];
 
 const COLOR_KEYS = [
@@ -64,6 +90,10 @@ export function hasFactoryTelegramNightColors(theme: VyTheme): boolean {
   return themeColorsEqual(theme, baseTelegramNight);
 }
 
+export function hasFactoryLineDarkColors(theme: VyTheme): boolean {
+  return themeColorsEqual(theme, baseLineDark);
+}
+
 export function migrateFactoryTelegramNightTheme(theme: VyTheme): VyTheme {
   return {
     ...SIGNAL_TELEGRAM_NIGHT,
@@ -74,7 +104,19 @@ export function migrateFactoryTelegramNightTheme(theme: VyTheme): VyTheme {
   };
 }
 
+export function migrateFactoryLineDarkTheme(theme: VyTheme): VyTheme {
+  return {
+    ...REFINED_LINE_DARK,
+    radius: theme.radius === FACTORY_LINE_DARK.radius ? REFINED_LINE_DARK.radius : theme.radius,
+    pattern: theme.pattern,
+    chatImage: theme.chatImage,
+  };
+}
+
 export function resolveRehydratedTheme(theme: VyTheme, shouldMigrateFactoryTheme: boolean): VyTheme {
+  if (theme.id === "line-dark" && hasFactoryLineDarkColors(theme)) {
+    return migrateFactoryLineDarkTheme(theme);
+  }
   // Exact factory-colored custom themes may be intentional user themes. Migrate
   // those only when a non-color preset edit makes the legacy provenance explicit.
   const legacyCustomizedPreset =
