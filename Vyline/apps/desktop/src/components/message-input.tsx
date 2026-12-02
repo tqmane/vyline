@@ -636,11 +636,28 @@ function MessageInputSession({ chatId }: { chatId: string }) {
     }
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const ta = taRef.current;
     if (!ta) return;
+    // Lock the editor wrapper's min-height while measuring scrollHeight so
+    // resetting height="auto" never collapses the flex composer or clamps the
+    // message list's scrollTop for a frame during keyboard input.
+    const wrapper = ta.parentElement;
+    const prevMinHeight = wrapper?.style.minHeight ?? "";
+    const prevWrapperHeight = wrapper?.offsetHeight ?? 0;
+    const prevScrollTop = ta.scrollTop;
+    if (wrapper && prevWrapperHeight > 0) {
+      wrapper.style.minHeight = `${prevWrapperHeight}px`;
+    }
     ta.style.height = "auto";
-    ta.style.height = `${Math.min(ta.scrollHeight, 160)}px`;
+    const nextHeight = Math.min(ta.scrollHeight, 160);
+    ta.style.height = `${nextHeight}px`;
+    if (ta.scrollTop !== prevScrollTop) {
+      ta.scrollTop = prevScrollTop;
+    }
+    if (wrapper) {
+      wrapper.style.minHeight = prevMinHeight;
+    }
   }, [draft]);
 
   function insertAtCursor(chunk: string): number {
