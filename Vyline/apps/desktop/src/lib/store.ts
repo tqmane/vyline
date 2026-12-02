@@ -4193,6 +4193,29 @@ export function memberDisplayName(name: string, streamerMode: boolean): string {
   return name;
 }
 
+export function resolveReplyAuthorName(
+  chat: Chat | undefined,
+  authorId: string | undefined,
+  selfName: string,
+  streamerMode: boolean,
+  fallbackPeerName?: string,
+): string {
+  if (authorId === "me") return streamerMode ? "自分" : selfName;
+  if (streamerMode) return "メンバー";
+  if (!chat) return "メンバー";
+  const memberName = chat.members?.find((m) => m.id === authorId)?.name;
+  if (memberName && isResolvedMemberProfileName(memberName) && !looksLikeMid(memberName)) {
+    return memberName;
+  }
+  if (chat.type === "friend") {
+    return displayName(chat, false);
+  }
+  if (fallbackPeerName && isResolvedMemberProfileName(fallbackPeerName) && !looksLikeMid(fallbackPeerName)) {
+    return fallbackPeerName;
+  }
+  return memberDisplayName(memberName ?? "", false);
+}
+
 export function memberGlyph(glyph: string, streamerMode: boolean): string {
   return streamerMode ? "•" : glyph;
 }

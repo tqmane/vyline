@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   registerOptimisticMediaObjectUrl,
   releaseOptimisticMediaObjectUrl,
+  resolveReplyAuthorName,
   updateChatsWithLatestMessage,
   useStore,
 } from "@/lib/store";
@@ -317,10 +318,16 @@ function MessageInputSession({ chatId }: { chatId: string }) {
     if (offset < 0) list.scrollTop += offset;
     else if (offset + selected.offsetHeight > list.clientHeight) list.scrollTop += offset + selected.offsetHeight - list.clientHeight;
   }, [mentionIndex, mentionOptions.length]);
+  const replyPeerName = useStore((s) => {
+    if (!replyMsg || replyMsg.authorId === "me" || chat?.type === "friend") return undefined;
+    if (chat?.members?.some((m) => m.id === replyMsg.authorId)) return undefined;
+    const peer = s.chats.find((c) => c.type === "friend" && c.id === replyMsg.authorId);
+    return peer ? peer.localName || peer.name : undefined;
+  });
   const replyAuthor = maskPrivacyText(
-    replyMsg?.authorId === "me"
-      ? privacy.names ? "自分" : self.name
-      : privacy.names ? "メンバー" : (chat?.members?.find((m) => m.id === replyMsg?.authorId)?.name ?? "メンバー"), privacySettings);
+    resolveReplyAuthorName(chat, replyMsg?.authorId, self.name, privacy.names, replyPeerName),
+    privacySettings,
+  );
   const replyPreview = replyMsg ? replyPreviewText({ ...replyMsg,
     text: maskPrivacyText(replyMsg.text ?? "", privacySettings, replyMsg.mentions),
     altText: maskPrivacyText(replyMsg.altText ?? "", privacySettings),
