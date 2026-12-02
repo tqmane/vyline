@@ -99,3 +99,36 @@ describe("chat preview hydration", () => {
     ).toBe("暗号化メッセージ");
   });
 });
+
+import { buildPreviewMap } from "./chatListPresentation.js";
+import type { Chat as StoreChat, Message as StoreMessage } from "./store-types.js";
+
+describe("buildPreviewMap sidebar preview freshness", () => {
+  it("uses newer server chat preview when locally cached messages are older", () => {
+    const storeChat: StoreChat = {
+      id: "u-mom",
+      name: "母",
+      type: "friend",
+      avatar: "母",
+      color: "#06c755",
+      unread: 0,
+      status: "",
+      lastMessageId: "200",
+      lastMessageTime: 2000,
+      lastMessagePreview: "あなた: 何か買ってきて",
+    };
+    const staleLocal: StoreMessage = {
+      id: "100",
+      chatId: "u-mom",
+      authorId: "u-mom",
+      kind: "text",
+      text: "今日もごはんない",
+      createdAt: 1000,
+      read: true,
+      status: "read",
+      messageState: "normal",
+    };
+    const map = buildPreviewMap([staleLocal], [storeChat]);
+    expect(map.get("u-mom")).toEqual({ text: "あなた: 何か買ってきて", time: 2000 });
+  });
+});

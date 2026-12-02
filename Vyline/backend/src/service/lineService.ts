@@ -3445,20 +3445,31 @@ async function fetchChatsInner(accountId: string, opts?: { light?: boolean }): P
   // E2EE の最終メッセージは text が空。light=true でも履歴全体は読まず、
   // 各トークの最後の1件だけを有限バッチで復号して一覧プレビューを温める。
   // これを light で無効化すると「そのトークを開くまで暗号化メッセージ」のままになる。
+  const MAX_MISSING_BOX_ENRICH = 15;
+  let missingBoxCount = 0;
   const toEnrich = result.filter((chat) => {
-    if (!isUnresolvedLastMessagePreview(chat.lastMessagePreview)) return false;
+    if (!chat.hasMessages || !isUnresolvedLastMessagePreview(chat.lastMessagePreview)) return false;
     const box = boxById.get(chat.mid) as { lastMessages?: unknown[] } | undefined;
     const last = lastBoxMessage(box, chat.lastMessageId) as { chunks?: unknown[]; text?: string } | undefined;
-    if (
-      !Array.isArray(last?.chunks) ||
-      last.chunks.length === 0 ||
-      (typeof last.text === "string" && last.text.trim())
-    ) {
+    const hasE2eeChunks =
+      Array.isArray(last?.chunks) &&
+      last.chunks.length > 0 &&
+      !(typeof last.text === "string" && last.text.trim());
+    const missingBoxLatest =
+      !last && Boolean(chat.lastMessageId || (chat.lastMessageTime ?? 0) > 0);
+    if (!hasE2eeChunks && !missingBoxLatest) {
       return false;
     }
     const cursor = chat.lastMessageId || String(chat.lastMessageTime || 0);
     const warmKey = `${accountId}:${chat.mid}:${cursor}`;
-    return (chatPreviewWarmAttempts.get(warmKey) ?? 0) < CHAT_PREVIEW_WARM_MAX_ATTEMPTS;
+    if ((chatPreviewWarmAttempts.get(warmKey) ?? 0) >= CHAT_PREVIEW_WARM_MAX_ATTEMPTS) {
+      return false;
+    }
+    if (missingBoxLatest) {
+      if (missingBoxCount >= MAX_MISSING_BOX_ENRICH) return false;
+      missingBoxCount += 1;
+    }
+    return true;
   });
   for (const chat of toEnrich) {
     const cursor = chat.lastMessageId || String(chat.lastMessageTime || 0);
@@ -3484,14 +3495,29 @@ async function fetchChatsInner(accountId: string, opts?: { light?: boolean }): P
             batch.map(async (chat) => {
               const box = boxById.get(chat.mid) as { lastMessages?: unknown[] } | undefined;
               const last = lastBoxMessage(box, chat.lastMessageId);
-              if (!last) return;
               try {
-                await ensureGroupE2EEKey(client, accountId, chat.mid);
-                const dec = await decryptE2EEMessageSafe(client, accountId, chat.mid, last);
-                const preview = previewFromBoxMessage(dec);
+                if (last) {
+                  await ensureGroupE2EEKey(client, accountId, chat.mid);
+                  const dec = await decryptE2EEMessageSafe(client, accountId, chat.mid, last);
+                  const preview = previewFromBoxMessage(dec);
+                  if (preview && !isUnresolvedLastMessagePreview(preview)) {
+                    const from = String((dec as { from?: unknown } | null | undefined)?.from ?? "");
+                    chat.lastMessagePreview = myMid && from === myMid ? `あなた: ${preview}` : preview;
+                    return;
+                  }
+                }
+                // When getMessageBoxes omitted the latest cursor (e.g. sent from another device),
+                // fetch a tiny tail window to resolve and persist the real preview without waiting for chat open.
+                const recent = await fetchMessages(accountId, chat.mid, 5, { force: true });
+                const latest = recent[0];
+                if (!latest) return;
+                const preview = previewFromBoxMessage(latest);
                 if (!preview || isUnresolvedLastMessagePreview(preview)) return;
-                const from = String((dec as { from?: unknown } | null | undefined)?.from ?? "");
-                chat.lastMessagePreview = myMid && from === myMid ? `あなた: ${preview}` : preview;
+                chat.lastMessagePreview = latest.isMyMessage ? `あなた: ${preview}` : preview;
+                if (latest.id) chat.lastMessageId = latest.id;
+                if (latest.createdTime > (chat.lastMessageTime ?? 0)) {
+                  chat.lastMessageTime = latest.createdTime;
+                }
               } catch {
                 /* keep cached/fallback preview */
               }
