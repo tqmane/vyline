@@ -1,4 +1,5 @@
 import type { Chat, Message } from "./store-types";
+import { compareLastMessageCursor, isUnresolvedChatPreview } from "./chatPreview";
 import { displayName, sortChats } from "./store";
 
 export type ChatListTab = "all" | "friend" | "group" | "hidden" | "official";
@@ -79,6 +80,17 @@ export function buildPreviewMap(
     const apiTime = chat.lastMessageTime ?? 0;
     if (!last) {
       out.set(chat.id, chat.lastMessagePreview ? stable(chat.lastMessagePreview, apiTime) : null);
+      continue;
+    }
+    const chatVsLocal = compareLastMessageCursor(
+      { lastMessageId: chat.lastMessageId, lastMessageTime: apiTime },
+      { lastMessageId: last.id, lastMessageTime: last.createdAt },
+    );
+    // When server chat metadata is strictly newer than the last locally cached
+    // message (e.g. sent/received on another device before opening the chat),
+    // show the newer server preview instead of sticking to the stale local message.
+    if (chatVsLocal === 1 && chat.lastMessagePreview && !isUnresolvedChatPreview(chat.lastMessagePreview)) {
+      out.set(chat.id, stable(chat.lastMessagePreview, Math.max(last.createdAt, apiTime)));
       continue;
     }
     let text = previewForMessage(last) || chat.lastMessagePreview || "";

@@ -11,6 +11,7 @@ import {
   formatTime,
   memberDisplayName,
   memberGlyph,
+  resolveReplyAuthorName,
   type Message,
   type Chat,
 } from "@/lib/store";
@@ -207,7 +208,15 @@ function SpoilerMedia({ src, alt, video }: { src: string; alt: string; video?: b
   );
 }
 
-function LinkPreviewCard({ preview, accountId }: { preview: NonNullable<Message["linkPreview"]> & { imageId?: string }; accountId: string | null }) {
+function LinkPreviewCard({
+  preview,
+  accountId,
+  inOutBubble = false,
+}: {
+  preview: NonNullable<Message["linkPreview"]> & { imageId?: string };
+  accountId: string | null;
+  inOutBubble?: boolean;
+}) {
   const imageUrl = useLinkPreviewImage(accountId, preview.imageId);
   return (
     <a
@@ -216,18 +225,32 @@ function LinkPreviewCard({ preview, accountId }: { preview: NonNullable<Message[
       rel="noopener noreferrer"
       referrerPolicy="no-referrer"
       onClick={event => event.stopPropagation()}
-      className="mt-2 flex gap-3 overflow-hidden rounded-xl border-l-2 bg-[color-mix(in_oklab,var(--vy-text)_6%,transparent)] p-2.5 transition-colors hover:bg-[color-mix(in_oklab,var(--vy-text)_10%,transparent)]"
-      style={{ borderColor: "var(--vy-accent)" }}
+      className={cn(
+        "mt-2 flex gap-3 overflow-hidden rounded-xl border-l-2 p-2.5 transition-colors",
+        inOutBubble
+          ? "bg-[color-mix(in_oklab,currentColor_12%,transparent)] hover:bg-[color-mix(in_oklab,currentColor_18%,transparent)]"
+          : "bg-[color-mix(in_oklab,var(--vy-text)_6%,transparent)] hover:bg-[color-mix(in_oklab,var(--vy-text)_10%,transparent)]",
+      )}
+      style={{
+        borderColor: inOutBubble ? "color-mix(in oklab, currentColor 55%, transparent)" : "var(--vy-accent)",
+      }}
     >
       <span
         className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg text-2xl"
-        style={{ background: "color-mix(in oklab, var(--vy-accent) 20%, transparent)" }}
+        style={{
+          background: inOutBubble
+            ? "color-mix(in oklab, currentColor 16%, transparent)"
+            : "color-mix(in oklab, var(--vy-accent) 20%, transparent)",
+        }}
         aria-hidden
       >
         {imageUrl ? <img src={imageUrl} alt="" onError={hideBrokenMedia} className="h-full w-full rounded-lg object-cover" /> : preview.thumb}
       </span>
       <span className="min-w-0">
-        <span className="block truncate text-xs font-medium" style={{ color: "var(--vy-accent)" }}>
+        <span
+          className={cn("block truncate text-xs font-medium", inOutBubble && "opacity-90")}
+          style={{ color: inOutBubble ? "currentColor" : "var(--vy-accent)" }}
+        >
           {preview.site}
         </span>
         <span className="block truncate text-sm font-semibold">{preview.title}</span>
@@ -237,14 +260,24 @@ function LinkPreviewCard({ preview, accountId }: { preview: NonNullable<Message[
   );
 }
 
-function MessageLinkPreviews({ message, text, allowFetch }: { message: Message; text: string; allowFetch: boolean }) {
+function MessageLinkPreviews({
+  message,
+  text,
+  allowFetch,
+  inOutBubble = false,
+}: {
+  message: Message;
+  text: string;
+  allowFetch: boolean;
+  inOutBubble?: boolean;
+}) {
   const accountId = useStore(state => state.accountId);
   const settings = useStore(state => state.settings);
   const fetched = useLinkPreviews(accountId, allowFetch ? text : "", settings, message.linkPreview?.url);
   if (privacyPresentation(settings).urls) return null;
   const previews: Array<NonNullable<Message["linkPreview"]> | MessageUrlPreview> = message.linkPreview
     ? [message.linkPreview, ...fetched].slice(0, Math.max(1, settings.linkPreviewMaxUrls ?? 1)) : fetched;
-  return <>{previews.map(preview => <LinkPreviewCard key={preview.url} preview={preview} accountId={canRequestUrlPreviews(settings) ? accountId : null} />)}</>;
+  return <>{previews.map(preview => <LinkPreviewCard key={preview.url} preview={preview} accountId={canRequestUrlPreviews(settings) ? accountId : null} inOutBubble={inOutBubble} />)}</>;
 }
 
 function objectRecord(value: unknown): Record<string, unknown> | null {
@@ -446,7 +479,7 @@ function formatAudioTime(totalSec: number): string {
   return `${m}:${r.toString().padStart(2, "0")}`;
 }
 
-function AudioBubble({ src, seconds }: { src?: string; seconds?: number }) {
+function AudioBubble({ src, seconds, inOutBubble = false }: { src?: string; seconds?: number; inOutBubble?: boolean }) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const probingDuration = useRef(false);
   const [playing, setPlaying] = useState(false);
@@ -513,8 +546,15 @@ function AudioBubble({ src, seconds }: { src?: string; seconds?: number }) {
         onClick={toggle}
         disabled={unavailable}
         aria-label={playing ? "音声を一時停止" : unavailable ? "音声メッセージ（音声データなし）" : "音声を再生"}
-        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[var(--vy-accent-contrast)] transition-transform hover:scale-105 disabled:opacity-55"
-        style={{ background: "var(--vy-accent)" }}
+        className={cn(
+          "flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-transform hover:scale-105 disabled:opacity-55",
+          !inOutBubble && "text-[var(--vy-accent-contrast)]",
+        )}
+        style={
+          inOutBubble
+            ? { background: "currentColor", color: "var(--vy-msg-out)" }
+            : { background: "var(--vy-accent)" }
+        }
       >
         {playing ? (
           <span className="flex gap-0.5" aria-hidden>
@@ -546,10 +586,17 @@ function AudioBubble({ src, seconds }: { src?: string; seconds?: number }) {
           }}
           className={cn("py-1.5 -my-1.5", !unavailable && duration > 0 && "cursor-pointer")}
         >
-          <div className="relative h-1.5 overflow-hidden rounded-full bg-[color-mix(in_oklab,var(--vy-text)_15%,transparent)]">
+          <div
+            className="relative h-1.5 overflow-hidden rounded-full"
+            style={{
+              background: inOutBubble
+                ? "color-mix(in oklab, currentColor 24%, transparent)"
+                : "color-mix(in oklab, var(--vy-text) 15%, transparent)",
+            }}
+          >
             <span
               className="absolute inset-y-0 left-0 rounded-full transition-[width] duration-100"
-              style={{ width: `${progress}%`, background: "var(--vy-accent)" }}
+              style={{ width: `${progress}%`, background: inOutBubble ? "currentColor" : "var(--vy-accent)" }}
             />
           </div>
         </div>
@@ -581,10 +628,12 @@ function ReplyQuote({
   author,
   snippet,
   onJump,
+  inOutBubble = false,
 }: {
   author: string;
   snippet: string;
   onJump: () => void;
+  inOutBubble?: boolean;
 }) {
   return (
     <button
@@ -593,14 +642,26 @@ function ReplyQuote({
         e.stopPropagation();
         onJump();
       }}
-      className="mb-2 w-full overflow-hidden rounded-lg border-l-2 px-2 py-1.5 text-left text-xs opacity-90 transition-colors hover:bg-[color-mix(in_oklab,var(--vy-accent)_12%,transparent)] focus-visible:ring-2 focus-visible:ring-[var(--vy-accent)] focus-visible:outline-none"
-      style={{
-        borderColor: "var(--vy-accent)",
-        background: "color-mix(in oklab, var(--vy-text) 8%, transparent)",
-      }}
+      className={cn(
+        "mb-2 w-full overflow-hidden rounded-lg border-l-2 px-2 py-1.5 text-left text-xs transition-colors focus-visible:ring-2 focus-visible:outline-none",
+        inOutBubble
+          ? "hover:bg-[color-mix(in_oklab,currentColor_18%,transparent)] focus-visible:ring-current"
+          : "opacity-95 hover:bg-[color-mix(in_oklab,var(--vy-accent)_12%,transparent)] focus-visible:ring-[var(--vy-accent)]",
+      )}
+      style={
+        inOutBubble
+          ? {
+              borderColor: "color-mix(in oklab, currentColor 60%, transparent)",
+              background: "color-mix(in oklab, currentColor 12%, transparent)",
+            }
+          : {
+              borderColor: "var(--vy-accent)",
+              background: "color-mix(in oklab, var(--vy-text) 8%, transparent)",
+            }
+      }
       aria-label={`${author} への返信 — 元メッセージへ移動`}
     >
-      <p className="font-semibold" style={{ color: "var(--vy-accent)" }}>
+      <p className="font-semibold" style={{ color: inOutBubble ? "currentColor" : "var(--vy-accent)" }}>
         {author}
       </p>
       <p className="line-clamp-2 opacity-80">{snippet}</p>
@@ -626,7 +687,15 @@ function TextRuns({ value }: { value: string }) {
   );
 }
 
-function HighlightedTextRuns({ value, query }: { value: string; query?: string }) {
+function HighlightedTextRuns({
+  value,
+  query,
+  inOutBubble = false,
+}: {
+  value: string;
+  query?: string;
+  inOutBubble?: boolean;
+}) {
   const needle = query?.trim();
   if (!needle) return <TextRuns value={value} />;
   const lower = value.toLowerCase();
@@ -641,7 +710,12 @@ function HighlightedTextRuns({ value, query }: { value: string; query?: string }
     pieces.push(
       <mark
         key={`match-${matchIndex}`}
-        className="rounded bg-[var(--vy-accent)] px-0.5 text-[var(--vy-accent-contrast)]"
+        className={cn(
+          "rounded px-0.5",
+          inOutBubble
+            ? "bg-[var(--vy-msg-out-text)] text-[var(--vy-msg-out)]"
+            : "bg-[var(--vy-accent)] text-[var(--vy-accent-contrast)]",
+        )}
       >
         {value.slice(matchIndex, matchIndex + needle.length)}
       </mark>,
@@ -655,7 +729,15 @@ function HighlightedTextRuns({ value, query }: { value: string; query?: string }
   return <>{pieces}</>;
 }
 
-function LinkedTextRuns({ value, query }: { value: string; query?: string }) {
+function LinkedTextRuns({
+  value,
+  query,
+  inOutBubble = false,
+}: {
+  value: string;
+  query?: string;
+  inOutBubble?: boolean;
+}) {
   const settings = useStore(state => state.settings);
   const maskUrls = privacyPresentation(settings).urls;
   return (
@@ -672,10 +754,10 @@ function LinkedTextRuns({ value, query }: { value: string; query?: string }) {
             className="break-all underline decoration-current/50 underline-offset-2 hover:decoration-current"
             onClick={(event) => event.stopPropagation()}
           >
-            <HighlightedTextRuns value={segment.value} query={query} />
+            <HighlightedTextRuns value={segment.value} query={query} inOutBubble={inOutBubble} />
           </a>
         ) : (
-            <HighlightedTextRuns key={index} value={maskPrivacyText(segment.value, settings)} query={query} />
+            <HighlightedTextRuns key={index} value={maskPrivacyText(segment.value, settings)} query={query} inOutBubble={inOutBubble} />
         ),
       )}
     </>
@@ -686,16 +768,32 @@ function LinkedTextRuns({ value, query }: { value: string; query?: string }) {
 const MENTION_COLOR = "#457ed7";
 const MENTION_ALL_COLOR = "#e07b00";
 
-function MentionSpan({ seg }: { seg: Extract<DraftSegment, { type: "mention" }> }) {
+function MentionSpan({
+  seg,
+  inOutBubble = false,
+}: {
+  seg: Extract<DraftSegment, { type: "mention" }>;
+  inOutBubble?: boolean;
+}) {
   const all = Boolean(seg.all);
   const maskNames = useStore(state => privacyPresentation(state.settings).names);
   return (
     <span
-      className="inline-flex items-center gap-0.5 rounded-[0.25em] px-0.5 align-baseline"
-      style={{
-        background: all ? "rgba(245,166,35,0.16)" : "rgba(69,126,215,0.14)",
-        color: all ? MENTION_ALL_COLOR : MENTION_COLOR,
-      }}
+      className={cn(
+        "inline-flex items-center gap-0.5 rounded-[0.25em] px-0.5 align-baseline",
+        inOutBubble && "font-semibold",
+      )}
+      style={
+        inOutBubble
+          ? {
+              background: "color-mix(in oklab, currentColor 16%, transparent)",
+              color: "currentColor",
+            }
+          : {
+              background: all ? "rgba(245,166,35,0.16)" : "rgba(69,126,215,0.14)",
+              color: all ? MENTION_ALL_COLOR : MENTION_COLOR,
+            }
+      }
     >
       <IconAtSign size={11} className="shrink-0" />
       {!all && maskNames ? "メンバー" : seg.value.replace(/^@/, "")}
@@ -720,11 +818,13 @@ function Highlighted({
   query,
   sticons,
   mentions,
+  inOutBubble = false,
 }: {
   text: string;
   query?: string;
   sticons?: import("@/utils/lineSticon").SticonResource[];
   mentions?: import("@/utils/mention").MentionInfo[];
+  inOutBubble?: boolean;
 }) {
   const segments: DraftSegment[] =
     (sticons && sticons.length > 0) || (mentions && mentions.length > 0)
@@ -735,8 +835,8 @@ function Highlighted({
     <>
       {segments.map((segment, index) => {
         if (segment.type === "sticon") return <MentionImage key={index} seg={segment} />;
-        if (segment.type === "mention") return <MentionSpan key={index} seg={segment} />;
-        return <LinkedTextRuns key={index} value={segment.value} query={query} />;
+        if (segment.type === "mention") return <MentionSpan key={index} seg={segment} inOutBubble={inOutBubble} />;
+        return <LinkedTextRuns key={index} value={segment.value} query={query} inOutBubble={inOutBubble} />;
       })}
     </>
   );
@@ -1111,13 +1211,16 @@ export const MessageBubble = memo(
 
     const author = chat.members?.find((m) => m.id === message.authorId);
     const mediaItems = mediaGroup?.filter((item) => item.kind === "image" && item.imageSrc) ?? [];
+    const repliedPeerName = useStore((s) => {
+      if (!replied || replied.authorId === "me" || chat.type === "friend") return undefined;
+      if (chat.members?.some((m) => m.id === replied.authorId)) return undefined;
+      const peer = s.chats.find((c) => c.type === "friend" && c.id === replied.authorId);
+      return peer ? peer.localName || peer.name : undefined;
+    });
     const repliedAuthor = maskPrivacyText(
-      replied?.authorId === "me"
-        ? privacy.names ? "自分" : self.name
-        : memberDisplayName(
-            chat.members?.find((m) => m.id === replied?.authorId)?.name ?? "メンバー",
-            privacy.names,
-          ), settings);
+      resolveReplyAuthorName(chat, replied?.authorId, self.name, privacy.names, repliedPeerName),
+      settings,
+    );
 
     function openMenu(e: React.MouseEvent) {
       // Portal events bubble through the React tree even though the menu is not
@@ -2130,6 +2233,14 @@ export const MessageBubble = memo(
         onJump={() => scrollToMessage(replied.id)}
       />
     );
+    const bubbleReplyQuote = replied && (
+      <ReplyQuote
+        author={repliedAuthor}
+        snippet={replySnippet(replied, settings)}
+        onJump={() => scrollToMessage(replied.id)}
+        inOutBubble={isMe}
+      />
+    );
 
     const renderBubbleContent = (target: Message) => {
       if (target.kind === "call") {
@@ -2299,7 +2410,7 @@ export const MessageBubble = memo(
               !isMe && sameAuthorAsNext ? 6 : !isMe && settings.bubbleTail ? 4 : undefined,
           }}
         >
-          {replyQuote}
+          {bubbleReplyQuote}
           {(target.kind === "image" || target.kind === "video") &&
             target.imageSrc &&
             (streamerMode ? (
@@ -2337,7 +2448,7 @@ export const MessageBubble = memo(
               </button>
             ))}
           {target.kind === "audio" && (
-            <AudioBubble src={target.audioSrc} seconds={target.audioSeconds} />
+            <AudioBubble src={target.audioSrc} seconds={target.audioSeconds} inOutBubble={isMe} />
           )}
           {target.kind === "text" && (
             <div>
@@ -2364,11 +2475,12 @@ export const MessageBubble = memo(
                   query={highlight}
                   sticons={target.sticons}
                   mentions={target.mentions}
+                  inOutBubble={isMe}
                 />
               </p>
             </div>
           )}
-          <MessageLinkPreviews message={target} text={showOriginal && target.originalText ? target.originalText : target.text ?? ""} allowFetch={!isRevoked && target.kind === "text"} />
+          <MessageLinkPreviews message={target} text={showOriginal && target.originalText ? target.originalText : target.text ?? ""} allowFetch={!isRevoked && target.kind === "text"} inOutBubble={isMe} />
         </div>
       );
     };
@@ -2750,7 +2862,7 @@ export const MessageBubble = memo(
                   !isMe && sameAuthorAsNext ? 6 : !isMe && settings.bubbleTail ? 4 : undefined,
               }}
             >
-              {replyQuote}
+              {bubbleReplyQuote}
               {mediaItems.length > 1 && !streamerMode && (
                 <div
                   className={cn(
@@ -2833,7 +2945,7 @@ export const MessageBubble = memo(
                   </button>
                 ))}
               {mediaItems.length <= 1 && message.kind === "audio" && (
-                <AudioBubble src={message.audioSrc} seconds={message.audioSeconds} />
+                <AudioBubble src={message.audioSrc} seconds={message.audioSeconds} inOutBubble={isMe} />
               )}
               {mediaItems.length <= 1 &&
                 (message.kind === "image" || message.kind === "video") &&
@@ -2869,11 +2981,12 @@ export const MessageBubble = memo(
                       query={highlight}
                       sticons={message.sticons}
                       mentions={message.mentions}
+                      inOutBubble={isMe}
                     />
                   </p>
                 </div>
               )}
-              <MessageLinkPreviews message={message} text={showOriginal && message.originalText ? message.originalText : message.text ?? ""} allowFetch={!isRevoked && message.kind === "text"} />
+              <MessageLinkPreviews message={message} text={showOriginal && message.originalText ? message.originalText : message.text ?? ""} allowFetch={!isRevoked && message.kind === "text"} inOutBubble={isMe} />
             </div>
             );
           })()}

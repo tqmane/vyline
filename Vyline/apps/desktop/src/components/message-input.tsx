@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   registerOptimisticMediaObjectUrl,
   releaseOptimisticMediaObjectUrl,
+  resolveReplyAuthorName,
   updateChatsWithLatestMessage,
   useStore,
 } from "@/lib/store";
@@ -317,10 +318,16 @@ function MessageInputSession({ chatId }: { chatId: string }) {
     if (offset < 0) list.scrollTop += offset;
     else if (offset + selected.offsetHeight > list.clientHeight) list.scrollTop += offset + selected.offsetHeight - list.clientHeight;
   }, [mentionIndex, mentionOptions.length]);
+  const replyPeerName = useStore((s) => {
+    if (!replyMsg || replyMsg.authorId === "me" || chat?.type === "friend") return undefined;
+    if (chat?.members?.some((m) => m.id === replyMsg.authorId)) return undefined;
+    const peer = s.chats.find((c) => c.type === "friend" && c.id === replyMsg.authorId);
+    return peer ? peer.localName || peer.name : undefined;
+  });
   const replyAuthor = maskPrivacyText(
-    replyMsg?.authorId === "me"
-      ? privacy.names ? "自分" : self.name
-      : privacy.names ? "メンバー" : (chat?.members?.find((m) => m.id === replyMsg?.authorId)?.name ?? "メンバー"), privacySettings);
+    resolveReplyAuthorName(chat, replyMsg?.authorId, self.name, privacy.names, replyPeerName),
+    privacySettings,
+  );
   const replyPreview = replyMsg ? replyPreviewText({ ...replyMsg,
     text: maskPrivacyText(replyMsg.text ?? "", privacySettings, replyMsg.mentions),
     altText: maskPrivacyText(replyMsg.altText ?? "", privacySettings),
@@ -629,11 +636,28 @@ function MessageInputSession({ chatId }: { chatId: string }) {
     }
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const ta = taRef.current;
     if (!ta) return;
+    // Lock the editor wrapper's min-height while measuring scrollHeight so
+    // resetting height="auto" never collapses the flex composer or clamps the
+    // message list's scrollTop for a frame during keyboard input.
+    const wrapper = ta.parentElement;
+    const prevMinHeight = wrapper?.style.minHeight ?? "";
+    const prevWrapperHeight = wrapper?.offsetHeight ?? 0;
+    const prevScrollTop = ta.scrollTop;
+    if (wrapper && prevWrapperHeight > 0) {
+      wrapper.style.minHeight = `${prevWrapperHeight}px`;
+    }
     ta.style.height = "auto";
-    ta.style.height = `${Math.min(ta.scrollHeight, 160)}px`;
+    const nextHeight = Math.min(ta.scrollHeight, 160);
+    ta.style.height = `${nextHeight}px`;
+    if (ta.scrollTop !== prevScrollTop) {
+      ta.scrollTop = prevScrollTop;
+    }
+    if (wrapper) {
+      wrapper.style.minHeight = prevMinHeight;
+    }
   }, [draft]);
 
   function insertAtCursor(chunk: string): number {

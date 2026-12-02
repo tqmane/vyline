@@ -1180,6 +1180,9 @@ function ChatAreaBase({
             onTouchStart={() => {
               lastUserScrollIntentAtRef.current = performance.now();
             }}
+            onTouchMove={() => {
+              lastUserScrollIntentAtRef.current = performance.now();
+            }}
             onPointerDown={() => {
               lastUserScrollIntentAtRef.current = performance.now();
             }}

@@ -102,12 +102,16 @@ export function useVylineSync(enabled = true) {
     );
 
     let lastWakeSyncAt = 0;
+    let lastWakeChatsAt = 0;
     const triggerWakeSync = (refreshList: boolean) => {
       const now = Date.now();
       if (!refreshList && now - lastWakeSyncAt < 2_000) return;
       lastWakeSyncAt = now;
       void pollIncoming();
-      if (refreshList) void refreshChatsSilently();
+      if (refreshList || now - lastWakeChatsAt >= 15_000) {
+        lastWakeChatsAt = now;
+        void refreshChatsSilently();
+      }
       const { activeChatId: aid } = useStore.getState();
       if (aid) void pollMessagesDelta(aid, { force: true });
     };

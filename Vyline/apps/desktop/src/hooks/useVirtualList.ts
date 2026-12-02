@@ -45,6 +45,8 @@ export function useVirtualList<T>({
     scope: typeof resetKey;
   } | null>(null);
   const keepBottomRef = useRef(false);
+  const touchActiveRef = useRef(false);
+  const lastScrollTopRef = useRef(0);
   const bottomCorrectionFrameRef = useRef<number | null>(null);
   const bottomCorrectionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const scrollFrameRef = useRef<number | null>(null);
@@ -68,12 +70,13 @@ export function useVirtualList<T>({
       scrollFrameRef.current = null;
     }
     const el = containerRef.current;
-    if (!el || el.clientHeight === 0) return;
+    if (!el || el.clientHeight === 0 || touchActiveRef.current) return;
 
     if (keepBottomRef.current) {
       const maxScrollTop = Math.max(0, el.scrollHeight - el.clientHeight);
       if (Math.abs(el.scrollTop - maxScrollTop) > 0.5) {
         el.scrollTo({ top: maxScrollTop, behavior: "auto" });
+        lastScrollTopRef.current = el.scrollTop;
       }
       return;
     }
@@ -144,8 +147,18 @@ export function useVirtualList<T>({
     (e: React.UIEvent<HTMLDivElement>) => {
       const el = e.currentTarget;
       if (el.clientHeight === 0) return;
-      if (!anchorRef.current && el.scrollHeight - el.clientHeight - el.scrollTop <= 1)
+      const currentTop = el.scrollTop;
+      const prevTop = lastScrollTopRef.current;
+      lastScrollTopRef.current = currentTop;
+      const remaining = el.scrollHeight - el.clientHeight - currentTop;
+      if (currentTop < prevTop - 0.5) {
+        // User scrolled upward: immediately disengage bottom/anchor lock so layout passes never snap back.
+        cancelBottomCorrection();
+        anchorRef.current = null;
+        keepBottomRef.current = false;
+      } else if (!touchActiveRef.current && !anchorRef.current && remaining <= 1) {
         keepBottomRef.current = true;
+      }
       if (scrollFrameRef.current != null) return;
       scrollFrameRef.current = requestAnimationFrame(() => {
         scrollFrameRef.current = null;
@@ -155,7 +168,7 @@ export function useVirtualList<T>({
         setScrollTop(target.scrollTop);
       });
     },
-    [captureViewportAnchor],
+    [cancelBottomCorrection, captureViewportAnchor],
   );
 
   const releaseAutoPosition = useCallback(() => {
@@ -297,6 +310,8 @@ export function useVirtualList<T>({
     }
     anchorRef.current = null;
     viewportAnchorRef.current = null;
+    touchActiveRef.current = false;
+    lastScrollTopRef.current = 0;
     const startAtBottom = Boolean(initialScrollToBottom);
     keepBottomRef.current = startAtBottom;
     setScrollTop(0);
@@ -314,8 +329,22 @@ export function useVirtualList<T>({
       }
       releaseAutoPosition();
     };
+    const handleTouchStart = () => {
+      touchActiveRef.current = true;
+      releaseAutoPosition();
+    };
+    const handleTouchMove = () => {
+      touchActiveRef.current = true;
+      releaseAutoPosition();
+    };
+    const handleTouchEnd = () => {
+      touchActiveRef.current = false;
+    };
     el.addEventListener("wheel", releaseForWheel, { passive: true });
-    el.addEventListener("touchstart", releaseAutoPosition, { passive: true });
+    el.addEventListener("touchstart", handleTouchStart, { passive: true });
+    el.addEventListener("touchmove", handleTouchMove, { passive: true });
+    el.addEventListener("touchend", handleTouchEnd, { passive: true });
+    el.addEventListener("touchcancel", handleTouchEnd, { passive: true });
     el.addEventListener("pointerdown", releaseAutoPosition, { passive: true });
     const releaseForScrollKey = (event: KeyboardEvent) => {
       if (
@@ -333,7 +362,10 @@ export function useVirtualList<T>({
     el.addEventListener("keydown", releaseForScrollKey);
     return () => {
       el.removeEventListener("wheel", releaseForWheel);
-      el.removeEventListener("touchstart", releaseAutoPosition);
+      el.removeEventListener("touchstart", handleTouchStart);
+      el.removeEventListener("touchmove", handleTouchMove);
+      el.removeEventListener("touchend", handleTouchEnd);
+      el.removeEventListener("touchcancel", handleTouchEnd);
       el.removeEventListener("pointerdown", releaseAutoPosition);
       el.removeEventListener("keydown", releaseForScrollKey);
     };
@@ -365,15 +397,20 @@ export function useVirtualList<T>({
     let needsScrollSync = false;
     let nextScrollTop = scrollTop;
     if (el && el.clientHeight > 0) {
-      if (keepBottomRef.current || anchorRef.current) preserveInitialPosition();
-      else if (anchor && anchor.scope === resetKey) {
-        const candidate = anchor.rows.find((row) => elements.current.has(row.key));
-        const row = candidate && elements.current.get(candidate.key);
-        if (candidate && row) {
-          const desiredTop = candidate.top - (el.scrollTop - anchor.scrollTop);
-          const delta =
-            row.getBoundingClientRect().top - el.getBoundingClientRect().top - desiredTop;
-          if (Math.abs(delta) > 1) el.scrollTop += delta;
+      if (!touchActiveRef.current) {
+        if (keepBottomRef.current || anchorRef.current) preserveInitialPosition();
+        else if (anchor && anchor.scope === resetKey) {
+          const candidate = anchor.rows.find((row) => elements.current.has(row.key));
+          const row = candidate && elements.current.get(candidate.key);
+          if (candidate && row) {
+            const desiredTop = candidate.top - (el.scrollTop - anchor.scrollTop);
+            const delta =
+              row.getBoundingClientRect().top - el.getBoundingClientRect().top - desiredTop;
+            if (Math.abs(delta) > 1) {
+              el.scrollTop += delta;
+              lastScrollTopRef.current = el.scrollTop;
+            }
+          }
         }
       }
       nextScrollTop = el.scrollTop;
@@ -488,11 +525,12 @@ export function useVirtualList<T>({
       // その後の遅延リサイズも preserveInitialPosition が keepBottomRef を見て追従する。
       const settle = (remaining: number, previousMax: number, stableFrames: number) => {
         bottomCorrectionFrameRef.current = null;
-        if (!keepBottomRef.current || !containerRef.current) return;
+        if (!keepBottomRef.current || touchActiveRef.current || !containerRef.current) return;
         const current = containerRef.current;
         const nextMax = Math.max(0, current.scrollHeight - current.clientHeight);
         if (Math.abs(current.scrollTop - nextMax) > 0.5) {
           current.scrollTo({ top: nextMax, behavior: "auto" });
+          lastScrollTopRef.current = current.scrollTop;
         }
         const nextStable =
           Math.abs(previousMax - nextMax) <= 0.5 && Math.abs(current.scrollTop - nextMax) <= 0.5

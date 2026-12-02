@@ -55,3 +55,20 @@ test("an exact factory-colored custom theme is not claimed by migration", () => 
   expect(resolved.name).toBe("マイテーマ");
   expect(resolved.msgOut).toBe(FACTORY_TELEGRAM_NIGHT.msgOut);
 });
+
+test("LINE Dark preset uses comfortable dark emerald bubble and migrates legacy factory line-dark", () => {
+  const lineDark = THEME_PRESETS.find((preset) => preset.id === "line-dark");
+  expect(lineDark).toBeDefined();
+  expect(lineDark!.msgOut).toBe("#1d5e3a");
+  expect(lineDark!.msgOutText).toBe("#f4fbf6");
+
+  const { FACTORY_LINE_DARK } = require("./classicThemePresets");
+  const migrated = resolveRehydratedTheme({ ...FACTORY_LINE_DARK }, false);
+  expect(migrated.id).toBe("line-dark");
+  expect(migrated.msgOut).toBe("#1d5e3a");
+  expect(migrated.msgOutText).toBe("#f4fbf6");
+
+  const customNeon = resolveRehydratedTheme({ ...FACTORY_LINE_DARK, id: "custom" }, true);
+  expect(customNeon.id).toBe("custom");
+  expect(customNeon.msgOut).toBe(FACTORY_LINE_DARK.msgOut);
+});
