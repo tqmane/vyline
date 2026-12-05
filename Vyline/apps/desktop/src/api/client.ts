@@ -1153,10 +1153,16 @@ export const api = {
       ),
 
     /** after より新しいメッセージ（fallback） */
-    messagesDelta: (accountId: string, chatMid: string, afterMessageId: string, limit = 25) =>
+    messagesDelta: (
+      accountId: string,
+      chatMid: string,
+      afterMessageId: string,
+      limit = 25,
+      opts?: { force?: boolean },
+    ) =>
       request<MessagesDeltaResponse>(
         "GET",
-        `/line/${accountId}/messages/${encodeURIComponent(chatMid)}/delta?after=${encodeURIComponent(afterMessageId)}&limit=${limit}`,
+        `/line/${accountId}/messages/${encodeURIComponent(chatMid)}/delta?after=${encodeURIComponent(afterMessageId)}&limit=${limit}${opts?.force ? "&force=1" : ""}`,
         undefined,
         undefined,
         15_000,

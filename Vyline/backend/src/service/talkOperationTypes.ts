@@ -6,11 +6,33 @@ export function isReadOperationType(type: string): boolean {
   return (
     type === "NOTIFIED_READ_MESSAGE" ||
     type === "55" ||
+    type === "SEND_CHAT_CHECKED" ||
+    type === "40" ||
     type === "RECEIVE_MESSAGE_RECEIPT" ||
     type === "28" ||
     type === "RECEIVE_READ_WATERMARK" ||
     type === "91" ||
     type === "29"
+  );
+}
+
+export function isDestroyOperationType(type: string): boolean {
+  return (
+    type === "DESTROY_MESSAGE" ||
+    type === "64" ||
+    type === "NOTIFIED_DESTROY_MESSAGE" ||
+    type === "65"
+  );
+}
+
+export function isReactionOperationType(type: string): boolean {
+  return (
+    type === "SEND_REACTION" ||
+    type === "139" ||
+    type === "NOTIFIED_SEND_REACTION" ||
+    type === "140" ||
+    type === "NOTIFIED_GCS_REACTION" ||
+    type === "154"
   );
 }
 

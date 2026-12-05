@@ -652,6 +652,7 @@ function MessageInputSession({ chatId }: { chatId: string }) {
     ta.style.height = "auto";
     const nextHeight = Math.min(ta.scrollHeight, 160);
     ta.style.height = `${nextHeight}px`;
+    ta.style.overflowY = ta.scrollHeight > 160 ? "auto" : "hidden";
     if (ta.scrollTop !== prevScrollTop) {
       ta.scrollTop = prevScrollTop;
     }
@@ -1271,7 +1272,7 @@ function MessageInputSession({ chatId }: { chatId: string }) {
                 }
                 aria-label="メッセージを入力"
                 className={cn(
-                  "vy-scroll vy-input-text max-h-40 w-full resize-none bg-transparent py-1.5 leading-relaxed outline-none placeholder:text-[var(--vy-text-dim)]",
+                  "vy-scroll vy-input-text max-h-40 w-full resize-none overflow-y-hidden bg-transparent py-1.5 leading-relaxed outline-none placeholder:text-[var(--vy-text-dim)]",
                   overlaySegments
                     ? "caret-[var(--vy-text)] text-transparent selection:bg-[color-mix(in_oklab,var(--vy-accent)_35%,transparent)]"
                     : "text-[var(--vy-text)]",

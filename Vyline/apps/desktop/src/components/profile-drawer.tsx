@@ -12,7 +12,6 @@ import { PremiumBadge } from "@/components/premium-badge";
 import { OfficialBadge } from "@/components/official-badge";
 import {
   IconClose,
-  IconChat,
   IconPhone,
   IconVideo,
   IconEdit,
@@ -40,7 +39,7 @@ export function ProfileDrawer({ chat }: { chat: Chat }) {
   const nameInputRef = useRef<HTMLInputElement>(null);
   const allMessages = useStore((s) => s.messages);
   const scrollToMessage = useStore((s) => s.scrollToMessage);
-  const { setProfileDrawer, openChat, openMemberProfile, streamerMode, settings, accountId, selfPremium, editing, setEditing, nameInput, setNameInput, rich, busy, actionMsg, setActionMsg, membersLoading, isBlocked, verifyBusy, verifyMsg, commonGroups, agentPrompt, setAgentPrompt, name, backgroundUrl, showBackground, handleTalk, placeCall, saveName, leaveOrBlock, conversationText, exportConversation, verifyBlockStatus, friendship, zoomImage, setZoomImage, privacy, canEditName } = useProfileController(chat, undefined, albumOpen);
+  const { setProfileDrawer, openChat, openMemberProfile, streamerMode, settings, accountId, selfPremium, editing, setEditing, nameInput, setNameInput, rich, busy, actionMsg, setActionMsg, membersLoading, isBlocked, verifyBusy, verifyMsg, commonGroups, agentPrompt, setAgentPrompt, name, backgroundUrl, showBackground, placeCall, saveName, leaveOrBlock, conversationText, exportConversation, verifyBlockStatus, friendship, zoomImage, setZoomImage, privacy, canEditName } = useProfileController(chat, undefined, albumOpen);
 
   useBackNavigation(typeof window !== "undefined" && window.innerWidth < 1280, () => setProfileDrawer(false));
 
@@ -334,9 +333,18 @@ export function ProfileDrawer({ chat }: { chat: Chat }) {
                 </span>
               )}
               {!streamerMode && (
-                <p className="mt-1 font-mono text-[0.65rem] break-all text-[var(--vy-text-dim)] select-all">
-                  {chat.id}
-                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(chat.id).then(() => {
+                      useStore.getState().showNotice("ID をコピーしました");
+                    });
+                  }}
+                  title={`ID をコピー: ${chat.id}`}
+                  className="mt-1 inline-flex items-center gap-1 rounded-full bg-[var(--vy-surface-2)]/80 px-2 py-0.5 font-mono text-[0.62rem] text-[var(--vy-text-dim)] transition-colors hover:bg-[var(--vy-surface-2)] hover:text-[var(--vy-text)]"
+                >
+                  <span>ID: {chat.id.length > 12 ? `${chat.id.slice(0, 8)}…${chat.id.slice(-4)}` : chat.id}</span>
+                </button>
               )}
               {settings.showStatusMessage &&
                 (chat.statusMessage ?? rich.statusMessage) && (
@@ -365,8 +373,7 @@ export function ProfileDrawer({ chat }: { chat: Chat }) {
             </div>
           )}
 
-          <div className="mt-6 grid grid-cols-4 gap-2">
-            <Action icon={<IconChat size={20} />} label="トーク" onClick={handleTalk} />
+          <div className="mt-6 grid grid-cols-3 gap-2">
             <Action
               icon={<IconPhone size={20} />}
               label="音声通話"

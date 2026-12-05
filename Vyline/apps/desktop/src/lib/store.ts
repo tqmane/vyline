@@ -10,6 +10,7 @@ import { THEME_PRESETS, resolveRehydratedTheme, themeColorsEqual } from "./class
 import type {
   Chat,
   ChatSort,
+  Member,
   Message,
   MessageReaction,
   MessageSnapshot,
@@ -85,8 +86,17 @@ export type {
 const readReceiptSent = new Map<string, string>();
 /** chatId → 進行中の既読ポーリング */
 const readReceiptInflight = new Map<string, Promise<void>>();
-/** 既読ウォーターマークのキャッシュ有効時間 — 読み込み高速化のため毎回の既読取得を避ける */
-const READ_WATERMARK_TTL_MS = 30_000;
+/** 既読ウォーターマークのキャッシュ有効時間 — 読み込み高速化と自動追従のバランス */
+const READ_WATERMARK_TTL_MS = 12_000;
+/** chatKey → グループメンバー一覧の事前取得時刻（既読者アイコン解決用） */
+const groupMembersWarmAt = new Map<string, number>();
+const GROUP_MEMBERS_WARM_TTL_MS = 5 * 60_000;
+/** messageId → ローカルで直近リアクション変更した時刻（遅延したキャッシュ/履歴による上書き防止） */
+const recentReactionLocalAt = new Map<string, number>();
+const RECENT_REACTION_LOCAL_GUARD_MS = 10_000;
+/** contactKey → 既読者アイコン（avatarUrl）補完を試行した時刻（未設定ユーザーの連打防止） */
+const readerAvatarCheckedAt = new Map<string, number>();
+const READER_AVATAR_RETRY_MS = 5 * 60_000;
 /** accountId → Talk poll カーソル */
 const eventPollCursor = new Map<string, number>();
 const localDeletedMessages = new Set<string>();
@@ -241,6 +251,70 @@ function mergeMessageReadState(
     ...(Object.keys(readByAt).length > 0 ? { readByAt } : {}),
     ...(readCount > 0 ? { readCount } : {}),
   };
+}
+
+/** 既存のグループメンバー一覧（未発言の既読者含む）を保持しつつ新着メンバー情報とマージ */
+function mergeGroupMembers(existing: Member[] | undefined, incoming: Member[]): Member[] {
+  const byId = new Map<string, Member>();
+  for (const prev of existing ?? []) byId.set(prev.id, prev);
+  for (const m of incoming) {
+    const prev = byId.get(m.id);
+    const name = isResolvedMemberProfileName(m.name)
+      ? m.name
+      : isResolvedMemberProfileName(prev?.name)
+        ? prev.name
+        : m.name;
+    byId.set(m.id, {
+      ...prev,
+      ...m,
+      name,
+      avatar: initial(name),
+      avatarUrl: m.avatarUrl || prev?.avatarUrl,
+    });
+  }
+  return [...byId.values()];
+}
+
+/**
+ * ローカルキャッシュ同期・遅延した履歴応答でリアクションが消えないように保護する。
+ * authoritative=true の場合のみ、直近操作ガード期間外の空配列/未定義でリアクションをクリアする。
+ */
+function mergeMessageReactions(
+  previous: Message | undefined,
+  incoming: Message,
+  authoritative: boolean,
+): Message {
+  const prevReactions = previous?.reactions;
+  const cachedReactions = incoming.id ? messageReactionCache.get(incoming.id) : undefined;
+  const fallbackReactions = prevReactions?.length ? prevReactions : cachedReactions;
+  const recentAt = incoming.id ? (recentReactionLocalAt.get(incoming.id) ?? 0) : 0;
+  const withinGuard = Date.now() - recentAt < RECENT_REACTION_LOCAL_GUARD_MS;
+
+  if (withinGuard && previous) {
+    return { ...incoming, reactions: previous.reactions };
+  }
+  if (!authoritative) {
+    if (incoming.reactions?.length) {
+      messageReactionCache.set(incoming.id, incoming.reactions);
+      return incoming;
+    }
+    if (fallbackReactions?.length) {
+      return { ...incoming, reactions: fallbackReactions };
+    }
+    return incoming;
+  }
+  if (incoming.reactions !== undefined) {
+    if (incoming.reactions.length > 0) {
+      messageReactionCache.set(incoming.id, incoming.reactions);
+      return incoming;
+    }
+    messageReactionCache.delete(incoming.id);
+    return { ...incoming, reactions: undefined };
+  }
+  if (fallbackReactions?.length) {
+    return { ...incoming, reactions: fallbackReactions };
+  }
+  return incoming;
 }
 
 /** グループ/ルーム、または自分の送信メッセージだけが既読者を持つ。 */
@@ -1020,6 +1094,9 @@ export const useStore = create<State>()(
           contactFetched.clear();
           readerProfileFetchAttemptAt.clear();
           readerProfileResolveInflight.clear();
+          readerAvatarCheckedAt.clear();
+          groupMembersWarmAt.clear();
+          recentReactionLocalAt.clear();
           readReceiptSent.clear();
           readReceiptInflight.clear();
           messageRefreshInflight.clear();
@@ -1320,6 +1397,50 @@ export const useStore = create<State>()(
             void api.line.contactProfile(accountId, mid).catch(() => undefined);
           }
           void get().loadAnnouncements(id);
+
+          // トークを開いた直後に手動リロードなしで既読・既読者・リアクション・新着を自動同期する
+          if (sessionOpenedChats.has(id)) {
+            void get().markChatRead(id).catch(() => undefined);
+          }
+          if (get().settings.readReceipts) {
+            void get()
+              .refreshReadReceipts(id, { force: true })
+              .catch(() => undefined);
+          }
+          void get()
+            .pollMessagesDelta(id, { force: true })
+            .catch(() => undefined);
+
+          // グループはメンバー一覧（アイコン含む）も裏で温め、未発言の既読者アイコン欠落を防ぐ
+          if (id.startsWith("c") || id.startsWith("r")) {
+            const warmKey = accountChatKey(accountId, id);
+            const lastWarm = groupMembersWarmAt.get(warmKey) ?? 0;
+            const memberCount = activeChat?.members?.length ?? 0;
+            const missingAvatars = (activeChat?.members ?? []).some((m) => !m.avatarUrl);
+            if (memberCount === 0 || missingAvatars || Date.now() - lastWarm > GROUP_MEMBERS_WARM_TTL_MS) {
+              groupMembersWarmAt.set(warmKey, Date.now());
+              void api.line
+                .chatMembers(accountId, id)
+                .then((res) => {
+                  if (get().accountId !== accountId || !res.ok || !res.members?.length) return;
+                  const resolvedMembers = res.members.map((member) =>
+                    mapMember(member.mid, member.displayName, member.thumbnailUrl),
+                  );
+                  set((st) =>
+                    st.accountId !== accountId
+                      ? st
+                      : {
+                          chats: st.chats.map((c) =>
+                            c.id === id && c.type === "group"
+                              ? { ...c, members: mergeGroupMembers(c.members, resolvedMembers) }
+                              : c,
+                          ),
+                        },
+                  );
+                })
+                .catch(() => undefined);
+            }
+          }
         }
         if (opts2.history && typeof window !== "undefined" && window.history) {
           const current = (window.history.state ?? {}) as Record<string, unknown> & {
@@ -1548,24 +1669,9 @@ export const useStore = create<State>()(
                   })
                 : c;
               if (chatId && merged.id === chatId && merged.type === "group") {
-                const prevMembersById = new Map((merged.members ?? []).map((p) => [p.id, p]));
                 merged = {
                   ...merged,
-                  members: members.map((m) => {
-                    const prevMember = prevMembersById.get(m.id);
-                    const previousName = prevMember?.name;
-                    const name = isResolvedMemberProfileName(m.name)
-                      ? m.name
-                      : isResolvedMemberProfileName(previousName)
-                        ? previousName
-                        : m.name;
-                    return {
-                      ...m,
-                      name,
-                      avatar: initial(name),
-                      avatarUrl: m.avatarUrl || prevMember?.avatarUrl,
-                    };
-                  }),
+                  members: mergeGroupMembers(merged.members, members),
                 };
               }
               return applyLocalRead(readState, merged, c);
@@ -1584,12 +1690,8 @@ export const useStore = create<State>()(
               if (mappedMessages.length === 0) return st.messages;
 
               mappedMessages.forEach((m) => {
-                if (m.id) {
-                  if (m.reactions?.length) {
-                    messageReactionCache.set(m.id, m.reactions);
-                  } else {
-                    messageReactionCache.delete(m.id);
-                  }
+                if (m.id && m.reactions?.length) {
+                  messageReactionCache.set(m.id, m.reactions);
                 }
               });
 
@@ -1599,16 +1701,14 @@ export const useStore = create<State>()(
                 if (confirmedMediaIds.has(m.id)) { releaseOptimisticMediaObjectUrl(m.id); continue; }
                 merged.set(m.id, m);
               }
-              // API / local DB 側の値を新しい正本として上書きする。
-              // ただし既読状態だけは、記録済みの初回既読時刻を失わないよう単調に合流する。
+              // API / local DB 側の値を重ねる。既読状態と既存リアクションは古いキャッシュで潰さない。
               for (const m of mappedMessages) {
                 const prev = merged.get(m.id);
-                merged.set(
-                  m.id,
+                const withRead =
                   prev && tracksReadState(chatId, m)
                     ? mergeMessageReadState(prev, m, st.self?.mid)
-                    : m,
-                );
+                    : m;
+                merged.set(m.id, mergeMessageReactions(prev, withRead, false));
               }
 
               const currentChat = [...merged.values()].sort((a, b) => {
@@ -2936,34 +3036,36 @@ export const useStore = create<State>()(
                 for (let i = 0; i < mapped.length; i++) {
                   const m = mapped[i]!;
                   const prev = prevById.get(m.id);
-                  if (prev && tracksReadState(chatId, m)) {
-                    mapped[i] = mergeMessageReadState(prev, m, st.self?.mid);
-                  }
-                  if (prev?.history?.length && !m.history?.length) {
-                    mapped[i] = { ...m, history: prev.history };
+                  let next = prev && tracksReadState(chatId, m)
+                    ? mergeMessageReadState(prev, m, st.self?.mid)
+                    : m;
+                  next = mergeMessageReactions(prev, next, force);
+                  if (prev?.history?.length && !next.history?.length) {
+                    next = { ...next, history: prev.history };
                   }
                   if (
                     prev?.messageState?.startsWith("revoked") &&
-                    !m.messageState?.startsWith("revoked")
+                    !next.messageState?.startsWith("revoked")
                   ) {
-                    mapped[i] = { ...m, messageState: prev.messageState };
+                    next = { ...next, messageState: prev.messageState };
                   }
                   // メッセージステートが undefined の場合もローカルの取り消し状態を優先
                   // （サーバが取り消し未処理の場合の fallback）
                   if (
                     prev?.messageState === "revoked-by-self" &&
-                    m.messageState !== "revoked-by-self" &&
+                    next.messageState !== "revoked-by-self" &&
                     // undefined や normal になっている場合はローカル状態を優先
-                    (m.messageState === undefined || m.messageState === "normal")
+                    (next.messageState === undefined || next.messageState === "normal")
                   ) {
-                    mapped[i] = { ...m, messageState: "revoked-by-self" as MessageState };
+                    next = { ...next, messageState: "revoked-by-self" as MessageState };
                   }
-                  if (prev?.revokedSnapshot && !m.revokedSnapshot) {
-                    mapped[i] = { ...m, revokedSnapshot: prev.revokedSnapshot };
+                  if (prev?.revokedSnapshot && !next.revokedSnapshot) {
+                    next = { ...next, revokedSnapshot: prev.revokedSnapshot };
                   }
-                  if (prev && mapped[i]) {
-                    mapped[i] = mergePreservingComboStickerPreview(prev, mapped[i]);
+                  if (prev) {
+                    next = mergePreservingComboStickerPreview(prev, next);
                   }
+                  mapped[i] = next;
                 }
                 // pending / 送信直後の確定メッセージをサーバ欠落時も残す
                 const confirmedOptimisticMediaIds = matchOptimisticMediaMessages(
@@ -3026,21 +3128,7 @@ export const useStore = create<State>()(
                     c.id === chatId && c.type === "group"
                       ? {
                           ...c,
-                          members: members.map((m) => {
-                            const prev = c.members?.find((p) => p.id === m.id);
-                            const previousName = prev?.name;
-                            const name = isResolvedMemberProfileName(m.name)
-                              ? m.name
-                              : isResolvedMemberProfileName(previousName)
-                                ? previousName
-                                : m.name;
-                            return {
-                              ...m,
-                              name,
-                              avatar: initial(name),
-                              avatarUrl: m.avatarUrl || prev?.avatarUrl,
-                            };
-                          }),
+                          members: mergeGroupMembers(c.members, members),
                         }
                       : c,
                   ),
@@ -3167,8 +3255,14 @@ export const useStore = create<State>()(
             const now = Date.now();
             for (const mid of requestedMids) {
               const contactKey = accountChatKey(accountId, mid);
-              const currentName = currentMembers?.find((member) => member.id === mid)?.name;
-              if (isResolvedMemberProfileName(currentName)) continue;
+              const currentMember = currentMembers?.find((member) => member.id === mid);
+              const hasName = isResolvedMemberProfileName(currentMember?.name);
+              const hasAvatar = Boolean(currentMember?.avatarUrl);
+              if (hasName && hasAvatar) continue;
+              if (hasName && !hasAvatar && !forceRetry) {
+                const avatarChecked = readerAvatarCheckedAt.get(contactKey) ?? 0;
+                if (now - avatarChecked < READER_AVATAR_RETRY_MS) continue;
+              }
               const existing = readerProfileResolveInflight.get(contactKey);
               if (existing) {
                 waits.push(existing.catch(() => undefined));
@@ -3230,6 +3324,11 @@ export const useStore = create<State>()(
               const failedAt = Date.now();
               for (const mid of unresolved) {
                 readerProfileFetchAttemptAt.set(accountChatKey(accountId, mid), failedAt);
+              }
+              for (const [mid, profile] of resolved) {
+                const contactKey = accountChatKey(accountId, mid);
+                if (!profile.avatarUrl) readerAvatarCheckedAt.set(contactKey, failedAt);
+                else readerAvatarCheckedAt.delete(contactKey);
               }
               if (resolved.size === 0 || get().accountId !== accountId) return;
               for (const mid of resolved.keys()) {
@@ -3297,14 +3396,9 @@ export const useStore = create<State>()(
           const receiptIds = requestedId ? [...recentIds, requestedId] : recentIds;
           if (receiptIds.length === 0) return;
 
-          // グループは送受信両方、DM は自分の送信分について直近15分の変化を追う。
-          const needsPoll = messages.some(
-            (m) =>
-              m.chatId === chatId &&
-              (isGroupReceipt || m.authorId === "me") &&
-              receiptIds.includes(m.id) &&
-              Date.now() - m.createdAt < 15 * 60_000,
-          );
+          // 直近15分制限を外し、対象チャットに既読追跡対象メッセージがあれば更新する。
+          // （古いメッセージが後から既読になった場合も手動リロードなしで反映されるようにする）
+          const needsPoll = receiptIds.length > 0;
 
           // キャッシュ済みウォーターマークがあれば先にローカル適用（読み込み高速化）
           // needsPoll に関係なく適用する（古いチャットを開き直したときも既読状態を即反映）
@@ -3498,9 +3592,12 @@ export const useStore = create<State>()(
           if (!existingIds.has(m.id)) return false;
           const existing = messages.find((x) => x.id === m.id);
           if (!existing) return false;
+          const recentReactionAt = recentReactionLocalAt.get(m.id) ?? 0;
+          const withinReactionGuard = Date.now() - recentReactionAt < RECENT_REACTION_LOCAL_GUARD_MS;
           if (
-            m.reactions?.length &&
-            JSON.stringify(m.reactions) !== JSON.stringify(existing.reactions)
+            !withinReactionGuard &&
+            m.reactions !== undefined &&
+            JSON.stringify(m.reactions) !== JSON.stringify(existing.reactions ?? [])
           )
             return true;
           if (
@@ -3551,10 +3648,15 @@ export const useStore = create<State>()(
                 if (m.chatId !== chatId) return m;
                 const upd = incomingById.get(m.id);
                 if (!upd) return m;
+                const recentReactionAt = recentReactionLocalAt.get(m.id) ?? 0;
+                const withinReactionGuard =
+                  Date.now() - recentReactionAt < RECENT_REACTION_LOCAL_GUARD_MS;
                 const reactionChanged =
-                  upd.reactions === m.reactions || (!upd.reactions?.length && !m.reactions?.length)
+                  withinReactionGuard || upd.reactions === undefined
                     ? false
-                    : JSON.stringify(upd.reactions) !== JSON.stringify(m.reactions);
+                    : upd.reactions === m.reactions || (!upd.reactions.length && !m.reactions?.length)
+                      ? false
+                      : JSON.stringify(upd.reactions) !== JSON.stringify(m.reactions ?? []);
                 const revokedChanged =
                   upd.messageState?.startsWith("revoked") && !m.messageState?.startsWith("revoked");
                 const senderMid = m.authorId === "me" ? st.self?.mid : m.authorId;
@@ -3585,10 +3687,11 @@ export const useStore = create<State>()(
                 if (reactionChanged) {
                   if (upd.reactions?.length) {
                     messageReactionCache.set(m.id, upd.reactions);
+                    updated.reactions = upd.reactions;
                   } else {
                     messageReactionCache.delete(m.id);
+                    updated.reactions = undefined;
                   }
-                  updated.reactions = upd.reactions;
                 }
                 if (revokedChanged) {
                   updated.messageState = upd.messageState;
@@ -3799,6 +3902,7 @@ export const useStore = create<State>()(
           { NICE: 2, LOVE: 3, FUN: 4, AMAZING: 5, SAD: 6, OMG: 7 } as Record<string, number>
         )[reaction] : 0;
         if (reaction !== "UNDO" && !emoji && !typeNum) return;
+        recentReactionLocalAt.set(messageId, Date.now());
         set((st) => {
           const msgs = st.messages.map((m) => {
             if (m.id !== messageId) return m;
@@ -3867,7 +3971,9 @@ export const useStore = create<State>()(
           }
           const started = Date.now();
           try {
-            const res = await api.line.messagesDelta(accountId, chatId, lastId, 15);
+            const res = await api.line.messagesDelta(accountId, chatId, lastId, 20, {
+              force: opts?.force,
+            });
             if (get().accountId !== accountId) return;
             // 成功時のみスロットルを更新（失敗時は次のサイクルで再試行できるようにする）
             lastDeltaPollAt.set(chatKey, Date.now());
@@ -3988,12 +4094,14 @@ export const useStore = create<State>()(
                   } else if (ev.kind === "call:cancel" || ev.kind === "call:end") {
                     set({ incomingCall: null });
                   } else if (ev.kind === "reaction") {
-                    // リアクション更新: delta 経由で reactions 付きメッセージを回収
-                    const active = get().activeChatId;
-                    if (active === ev.chatMid) {
+                    // リアクション更新: 開いているトークなら force delta で reactions の追加・取消を即時回収
+                    const state = get();
+                    const isVisible =
+                      state.activeChatId === ev.chatMid || state.chatPaneIds.includes(ev.chatMid);
+                    if (isVisible) {
                       lastDeltaPollAt.delete(accountChatKey(accountId, ev.chatMid));
                       void get()
-                        .pollMessagesDelta(ev.chatMid)
+                        .pollMessagesDelta(ev.chatMid, { force: true })
                         .catch(() => undefined);
                     }
                   }

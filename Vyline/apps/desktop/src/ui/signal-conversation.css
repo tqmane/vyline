@@ -29,17 +29,25 @@ html[data-ui-mode="legacy"] .vy-sidebar-tools > div:first-child:focus-within {
 }
 
 html[data-ui-mode="legacy"] .vy-sidebar-tabs {
-  gap: 0.25rem;
-  margin-inline: 0.25rem;
+  gap: 0.2rem;
+  margin-inline: 0.75rem;
+  margin-bottom: 0.5rem;
   padding: 0.2rem;
   border-radius: 0.75rem;
   background: color-mix(in oklab, var(--vy-surface-2) 72%, transparent);
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+html[data-ui-mode="legacy"] .vy-sidebar-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 html[data-ui-mode="legacy"] .vy-sidebar-tabs button {
   min-height: 1.875rem;
   border-radius: 0.55rem;
   font-weight: 500;
+  white-space: nowrap;
 }
 
 html[data-ui-mode="legacy"] .vy-sidebar-tabs button.vy-sidebar-tab-active {
@@ -219,4 +227,10 @@ html[data-ui-mode="legacy"] .vy-plus-menu button {
 
 html[data-ui-mode="legacy"][data-vy-interaction="mobile"] .vy-plus-menu button {
   min-height: 2.65rem;
+}
+
+.vy-floating-popover {
+  box-shadow:
+    0 16px 40px rgba(0, 0, 0, 0.38),
+    0 2px 8px rgba(0, 0, 0, 0.22);
 }
