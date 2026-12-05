@@ -45,6 +45,7 @@ RUN bun run build
 ARG BUN_VERSION=1.4.0
 FROM oven/bun:${BUN_VERSION} AS runtime
 ARG VYLINE_VERSION
+ARG APT_CACHE_EPOCH=2026-12-05
 WORKDIR /app
 ENV NODE_ENV=production \
     VYLINE_VERSION=${VYLINE_VERSION} \
@@ -58,7 +59,8 @@ ENV NODE_ENV=production \
 LABEL org.opencontainers.image.title="Vyline" \
       org.opencontainers.image.source="https://github.com/tqmane/vyline" \
       org.opencontainers.image.version="${VYLINE_VERSION}"
-RUN apt-get update \
+RUN : "${APT_CACHE_EPOCH}" \
+  && apt-get update \
   && apt-get upgrade -y \
   && apt-get install -y --no-install-recommends gosu ca-certificates \
   && rm -rf /var/lib/apt/lists/*
