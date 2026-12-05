@@ -31,6 +31,19 @@ export function filterChatList(
   return sortChats(list, sort, sort === "custom" ? [] : messages, customOrder);
 }
 
+export function formatChatPreviewText(raw: string | null | undefined): string {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return "";
+  const prefixMatch = /^(あなた:\s*)(.*)$/.exec(trimmed);
+  const prefix = prefixMatch?.[1] ?? "";
+  const body = (prefixMatch?.[2] ?? trimmed).trim();
+  const upper = body.toUpperCase();
+  if (upper === "(CHATEVENT)" || upper === "CHATEVENT") return `${prefix}グループイベント`;
+  if (upper === "POSTNOTIFICATION" || upper === "(POSTNOTIFICATION)") return `${prefix}ノート・投稿`;
+  if (/^CALL\s+HISTORY\b/i.test(body)) return `${prefix}通話履歴`;
+  return trimmed.replace(/\bu[0-9a-f]{32}\b/gi, "メンバー");
+}
+
 export function buildPreviewMap(
   messages: Message[],
   chats: Chat[],
@@ -55,8 +68,8 @@ export function buildPreviewMap(
     if (m.kind === "emoji") return "[絵文字]";
     if (m.kind === "location") return "[位置情報]";
     if (m.kind === "contact") return "[連絡先]";
-    if (m.kind === "system") return m.text ?? "";
-    return m.text ?? "";
+    if (m.kind === "system") return formatChatPreviewText(m.text);
+    return formatChatPreviewText(m.text);
   };
 
   const lastByChat = new Map<string, (typeof messages)[number]>();
@@ -75,8 +88,12 @@ export function buildPreviewMap(
     const last = lastByChat.get(chat.id);
     // 前回と同内容なら前回のオブジェクトを使い ChatRow の memo を有効に保つ
     const prevEntry = prev?.get(chat.id);
-    const stable = (text: string, time: number) =>
-      prevEntry && prevEntry.text === text && prevEntry.time === time ? prevEntry : { text, time };
+    const stable = (text: string, time: number) => {
+      const formatted = formatChatPreviewText(text);
+      return prevEntry && prevEntry.text === formatted && prevEntry.time === time
+        ? prevEntry
+        : { text: formatted, time };
+    };
     const apiTime = chat.lastMessageTime ?? 0;
     if (!last) {
       out.set(chat.id, chat.lastMessagePreview ? stable(chat.lastMessagePreview, apiTime) : null);
@@ -93,7 +110,7 @@ export function buildPreviewMap(
       out.set(chat.id, stable(chat.lastMessagePreview, Math.max(last.createdAt, apiTime)));
       continue;
     }
-    let text = previewForMessage(last) || chat.lastMessagePreview || "";
+    let text = previewForMessage(last) || formatChatPreviewText(chat.lastMessagePreview) || "";
     if (last.authorId === "me" && text) text = `あなた: ${text}`;
     out.set(chat.id, stable(text, Math.max(last.createdAt, apiTime)));
   }

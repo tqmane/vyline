@@ -142,22 +142,17 @@ export function useVylineSync(enabled = true) {
   useEffect(() => {
     if (!enabled || !accountId || !activeChatId || !readReceiptsEnabled) return;
 
-    // 既読者一覧を追い続けるため、直近 15 分のメッセージがあればポーリングする。
-    // グループは他者のメッセージにも既読者が付くので送信者を問わない。
+    // 開いているチャットの既読・既読者を自動追従する（15分以上前のメッセージが後から既読になっても反映）
     const isGroup = activeChatId.startsWith("c") || activeChatId.startsWith("r");
     const shouldPoll = () => {
       const messages = useStore.getState().messages;
-
-      const now = Date.now();
-
       return messages.some(
         (m) =>
           m.chatId === activeChatId &&
           (isGroup || m.authorId === "me") &&
           m.id &&
           !m.id.startsWith("pending_") &&
-          !m.messageState.startsWith("revoked") &&
-          now - m.createdAt < 15 * 60_000,
+          !m.messageState.startsWith("revoked"),
       );
     };
 
@@ -167,7 +162,7 @@ export function useVylineSync(enabled = true) {
         return true;
       },
       {
-        intervalMs: 10_000,
+        intervalMs: 12_000,
         pauseWhenHidden: true,
         onError: () => undefined,
       },

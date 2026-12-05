@@ -577,6 +577,12 @@ function writeMessageRecord(db: Database, message: StoredMessage): void {
   if (getMetaValue(db, localDeleteKey(message.chatMid, message.id))) return;
   const prev = getMessageRecord(db, message.chatMid, message.id);
   const readState = mergeStoredReadState(prev, message);
+  const effectiveReactions =
+    message.reactions !== undefined
+      ? message.reactions.length > 0
+        ? message.reactions
+        : undefined
+      : prev?.reactions;
   db.query(`
     INSERT INTO messages (
       id, chat_mid, from_mid, to_mid, text, content_type, created_time,
@@ -617,11 +623,11 @@ function writeMessageRecord(db: Database, message: StoredMessage): void {
     readState.readCount ?? null,
     jsonOrNull(readState.readBy),
     jsonOrNull(readState.readByAt),
-    boolOrNull(message.seen),
+    boolOrNull(readState.seen),
     message.relatedMessageId ?? null,
     boolOrNull(message.stickerAnimated),
     boolOrNull(message.stickerSticky),
-    jsonOrNull(message.reactions),
+    jsonOrNull(effectiveReactions),
     message.savedAt,
     message.messageState ?? null,
     jsonOrNull(message.history),
@@ -996,6 +1002,46 @@ export async function recordMemberReadThrough(
         ...nextReadState,
       });
     }
+  });
+}
+
+/** ローカルDBのメッセージリアクションを即時反映（送信/取消直後の巻き戻りを防ぐ） */
+export async function updateMessageReactionLocal(
+  accountId: string,
+  chatMid: string,
+  messageId: string,
+  fromMid: string,
+  reaction:
+    | { kind: "undo" }
+    | {
+        kind: "set";
+        type: number;
+        emoji?: { productId: string; emojiId: string; resourceType: number; version: number };
+        atMillis?: number;
+      },
+): Promise<void> {
+  if (!fromMid || !chatMid || !messageId) return;
+  const db = await getDb(accountId);
+  withTransaction(db, () => {
+    const stored = getMessageRecord(db, chatMid, messageId);
+    if (!stored) return;
+    const withoutMine = (stored.reactions ?? []).filter((r) => r.fromMid !== fromMid);
+    const next =
+      reaction.kind === "undo"
+        ? withoutMine
+        : [
+            ...withoutMine,
+            {
+              fromMid,
+              atMillis: reaction.atMillis ?? Date.now(),
+              type: reaction.type,
+              ...(reaction.emoji ? { emoji: reaction.emoji } : {}),
+            },
+          ];
+    writeMessageRecord(db, {
+      ...stored,
+      reactions: next,
+    });
   });
 }
 

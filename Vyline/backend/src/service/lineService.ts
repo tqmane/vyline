@@ -54,7 +54,13 @@ import { VylineStorage } from "../storage/vylineStorage.js";
 import { readGroupInviteRule, writeGroupInviteRule, validateInviteRule, inviteRejectionTargets, groupParticipantMids, type GroupInviteRule } from "../storage/groupInviteRules.js";
 import { banCreateGroup, isCreateGroupBanned } from "../storage/featureLocks.js";
 import { checkStickerGiftEligibility } from "./liffFeatures.js";
-import { isReadOperationType, isReceiveMessageOperationType, groupMembershipKind } from "./talkOperationTypes.js";
+import {
+  isDestroyOperationType,
+  isReactionOperationType,
+  isReadOperationType,
+  isReceiveMessageOperationType,
+  groupMembershipKind,
+} from "./talkOperationTypes.js";
 import {
   ensureValidE2EEIdentity,
   prepareGroupKeysForMessages,
@@ -87,6 +93,7 @@ import {
   isMessageDeletedLocally,
   markStoredMessagesReadThrough,
   recordMemberReadThrough,
+  updateMessageReactionLocal,
   compareMessagesNewestFirst,
   mergeStoredReadState,
   markMessageRevoked,
@@ -2885,12 +2892,24 @@ export async function getReadReceiptsForChat(
       const upTo = peerReadUpToMessageId(ranges, chatMid, myMid);
       if (upTo) {
         const upToN = BigInt(upTo);
+        const storedMessages = await getStoredMessagesByIds(accountId, chatMid, messageIds);
+        const storedById = new Map(storedMessages.map((message) => [message.id, message]));
+        const persistedUpdates: StoredMessage[] = [];
         for (const id of messageIds) {
           try {
-            if (BigInt(id) <= upToN) out[id] = { seen: true };
+            if (BigInt(id) <= upToN) {
+              out[id] = { seen: true };
+              const stored = storedById.get(id);
+              if (stored?.isMyMessage && !stored.seen) {
+                persistedUpdates.push({ ...stored, seen: true });
+              }
+            }
           } catch {
             /* ignore */
           }
+        }
+        if (persistedUpdates.length > 0) {
+          await upsertMessages(accountId, chatMid, persistedUpdates);
         }
       }
       return upTo ? { receipts: out, peerReadUpTo: upTo } : { receipts: out };
@@ -3973,16 +3992,17 @@ async function processSingleOperation(
     return;
   }
 
-  // メッセージ取消
-  if (
-    type === "DESTROY_MESSAGE" ||
-    type === "7" ||
-    type === "NOTIFIED_DESTROY_MESSAGE" ||
-    type === "8"
-  ) {
-    const messageId = String(op.param1 ?? "");
-    const chatMid = String(op.param2 ?? "");
-    if (messageId && /^[ucr]/.test(chatMid)) {
+  // メッセージ取消 (OpType 64: DESTROY_MESSAGE / 65: NOTIFIED_DESTROY_MESSAGE)
+  if (isDestroyOperationType(type)) {
+    const p1 = String(op.param1 ?? "").trim();
+    const p2 = String(op.param2 ?? "").trim();
+    const chatMid = /^[ucr][0-9a-f]{32}$/.test(p1)
+      ? p1
+      : /^[ucr][0-9a-f]{32}$/.test(p2)
+        ? p2
+        : "";
+    const messageId = chatMid === p1 ? p2 : p1;
+    if (messageId && chatMid) {
       await markMessageRevoked(accountId, chatMid, messageId, isCurrent);
       if (!isCurrent()) return;
       pushTalkEvent(accountId, { kind: "revoke", chatMid, messageId });
@@ -4021,19 +4041,17 @@ async function processSingleOperation(
     return;
   }
 
-  // リアクション
-  if (
-    type === "SEND_REACTION" ||
-    type === "58" ||
-    type === "NOTIFIED_SEND_REACTION" ||
-    type === "55" ||
-    type === "NOTIFIED_GCS_REACTION" ||
-    type === "65" ||
-    type === "48"
-  ) {
-    const messageId = String(op.param1 ?? "");
-    const chatMid = String(op.param2 ?? "");
-    if (messageId && /^[ucr]/.test(chatMid)) {
+  // リアクション (OpType 139: SEND_REACTION / 140: NOTIFIED_SEND_REACTION / 154: NOTIFIED_GCS_REACTION)
+  if (isReactionOperationType(type)) {
+    const p1 = String(op.param1 ?? "").trim();
+    const p2 = String(op.param2 ?? "").trim();
+    const chatMid = /^[ucr][0-9a-f]{32}$/.test(p1)
+      ? p1
+      : /^[ucr][0-9a-f]{32}$/.test(p2)
+        ? p2
+        : "";
+    const messageId = chatMid === p1 ? p2 : p1;
+    if (messageId && chatMid) {
       pushTalkEvent(accountId, { kind: "reaction", chatMid, messageId });
     }
     return;
@@ -4166,19 +4184,25 @@ export async function fetchMessagesSince(
   chatMid: string,
   afterMessageId: string,
   limit = 15,
+  opts?: { forceNetwork?: boolean },
 ): Promise<Message[]> {
-  // ローカルキャッシュに新しければ RPC しない（Push を殺さない）
+  let prevReactionIds = new Set<string>();
   try {
-    const local = await getStoredMessages(accountId, chatMid, limit);
-    const after = BigInt(afterMessageId);
-    const newer = local.filter((m) => {
-      try {
-        return BigInt(m.id) > after;
-      } catch {
-        return false;
-      }
-    });
-    if (newer.length > 0) return newer;
+    const local = await getStoredMessages(accountId, chatMid, Math.max(limit, 30));
+    prevReactionIds = new Set(
+      local.filter((m) => (m.reactions?.length ?? 0) > 0).map((m) => m.id),
+    );
+    if (!opts?.forceNetwork) {
+      const after = BigInt(afterMessageId);
+      const newer = local.filter((m) => {
+        try {
+          return BigInt(m.id) > after;
+        } catch {
+          return false;
+        }
+      });
+      if (newer.length > 0) return newer;
+    }
   } catch {
     /* fall through */
   }
@@ -4193,15 +4217,19 @@ export async function fetchMessagesSince(
       });
       try {
         const after = BigInt(afterMessageId);
-        // 新しいメッセージ + 既存メッセージへのリアクション更新（reactions を持つもの）を通す
-        return batch.filter((m) => {
-          try {
-            if (BigInt(m.id) > after) return true;
-          } catch {
-            return true;
-          }
-          return (m.reactions?.length ?? 0) > 0;
-        });
+        // 新しいメッセージ + リアクションが付いた/外された既存メッセージを通す
+        return batch
+          .filter((m) => {
+            try {
+              if (BigInt(m.id) > after) return true;
+            } catch {
+              return true;
+            }
+            return (m.reactions?.length ?? 0) > 0 || prevReactionIds.has(m.id);
+          })
+          .map((m) =>
+            prevReactionIds.has(m.id) && !m.reactions?.length ? { ...m, reactions: [] } : m,
+          );
       } catch {
         return batch;
       }
@@ -4474,24 +4502,30 @@ async function fetchMessagesInner(
 
   // 既読状態は保存済みを土台にする。ネットワーク応答だけで組み直すと、
   // 先に記録した「最初に既読になった時刻」を新しいレンジで上書きしてしまう。
-  const storedReadStateById = new Map<
-    string,
-    Pick<StoredMessage, "seen" | "readCount" | "readBy" | "readByAt">
-  >();
+  const storedById = new Map<string, StoredMessage>();
   try {
     for (const stored of await getStoredMessagesByIds(
       accountId,
       chatMid,
       messages.map((m) => m.id),
     )) {
-      storedReadStateById.set(stored.id, stored);
+      storedById.set(stored.id, stored);
     }
   } catch (err) {
     log.debug({ accountId, chatMid, err }, "seed stored read state failed");
   }
+  const nowForReactionGuard = Date.now();
   for (const m of messages) {
-    const stored = storedReadStateById.get(m.id);
+    const stored = storedById.get(m.id);
     if (stored) Object.assign(m, mergeStoredReadState(stored, m));
+    const recentAt = recentReactionMutationAt.get(`${accountId}:${m.id}`) ?? 0;
+    if (nowForReactionGuard - recentAt < RECENT_REACTION_GUARD_MS) {
+      // リアクション送信/取消直後はサーバ履歴への反映遅延で古い値が返ることがあるためローカルを優先
+      if (stored) m.reactions = stored.reactions ?? [];
+    } else if (m.reactions === undefined) {
+      // サーバ応答にリアクションが無い場合は空配列として明示し、他端末の UNDO も同期する
+      m.reactions = [];
+    }
   }
 
   // 既読: DM は seen、グループ/ルームは readCount + readBy（lite delta では省略）
@@ -6765,6 +6799,10 @@ export async function setNotificationsEnabled(
 /** react RPC は稀に 8s を超えるため専用タイムアウト（通常 15s） */
 const REACT_RPC_TIMEOUT_MS = Number(process.env.VYLINE_REACT_RPC_TIMEOUT_MS ?? 15_000);
 
+/** 直近のリアクション送信/取消時刻（履歴RPCの遅延反映による巻き戻しを防ぐ） */
+const recentReactionMutationAt = new Map<string, number>();
+const RECENT_REACTION_GUARD_MS = 10_000;
+
 /** メッセージリアクション — Desktop: TalkService_react */
 export async function reactToMessage(
   accountId: string,
@@ -6775,12 +6813,14 @@ export async function reactToMessage(
   if (found) await assertChatUnlocked(accountId, found.chatMid);
   const client = requireClient(accountId);
   let wireReaction: Parameters<typeof client.base.talk.react>[0]["reaction"];
+  let localEmoji: { productId: string; emojiId: string; resourceType: number; version: number } | undefined;
   if (typeof reaction === "object") {
     if (!reaction || !/^[0-9a-f]{24}$/i.test(reaction.productId) || !/^\d{1,8}$/.test(reaction.emojiId)) throw new Error("invalid emoji reaction");
     const catalog = await fetchStickersCatalog(accountId);
     const pack = catalog.emojiPacks.find(pack => pack.packageId === reaction.productId);
     if (!pack?.reaction || !pack.items.some(item => item.id === reaction.emojiId)) throw new Error("owned emoji reaction metadata unavailable");
     wireReaction = { productId: reaction.productId, emojiId: reaction.emojiId, ...pack.reaction };
+    localEmoji = { productId: reaction.productId, emojiId: reaction.emojiId, ...pack.reaction };
   } else {
     if (!["NICE", "LOVE", "FUN", "AMAZING", "SAD", "OMG", "UNDO"].includes(reaction)) throw new Error("invalid reaction");
     wireReaction = reaction;
@@ -6798,6 +6838,29 @@ export async function reactToMessage(
       ),
     { timeoutMs: REACT_RPC_TIMEOUT_MS + 5_000 },
   );
+  recentReactionMutationAt.set(`${accountId}:${messageId}`, Date.now());
+  if (found) {
+    try {
+      const myMid = await resolveMyMid(client, accountId);
+      if (myMid) {
+        const typeNum =
+          typeof reaction === "string"
+            ? ({ NICE: 2, LOVE: 3, FUN: 4, AMAZING: 5, SAD: 6, OMG: 7 } as Record<string, number>)[reaction] ?? 0
+            : 0;
+        await updateMessageReactionLocal(
+          accountId,
+          found.chatMid,
+          messageId,
+          myMid,
+          reaction === "UNDO"
+            ? { kind: "undo" }
+            : { kind: "set", type: typeNum, ...(localEmoji ? { emoji: localEmoji } : {}) },
+        );
+      }
+    } catch (err) {
+      log.debug({ accountId, messageId, err }, "updateMessageReactionLocal failed");
+    }
+  }
   log.info({ accountId, messageId, reaction }, "reacted");
 }
 

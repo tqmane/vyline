@@ -1032,13 +1032,14 @@ lineRouter.get("/:accountId/messages/:chatMid/delta", async (c) => {
   const after = c.req.query("after") ?? "";
   const limitParam = Number(c.req.query("limit") ?? "25");
   const limit = Math.min(Math.max(1, limitParam), 50);
+  const forceNetwork = c.req.query("force") === "1" || c.req.query("force") === "true";
 
   if (!after) {
     return c.json({ ok: false, error: "after query required" }, 400);
   }
 
   try {
-    const messages = await fetchMessagesSince(accountId, chatMid, after, limit);
+    const messages = await fetchMessagesSince(accountId, chatMid, after, limit, { forceNetwork });
     return c.json({ ok: true, messages });
   } catch (err) {
     return handleError(err, c);

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "bun:test";
-import { isReadOperationType, isReceiveMessageOperationType, groupMembershipKind } from "./talkOperationTypes";
+import {
+  isDestroyOperationType,
+  isReactionOperationType,
+  isReadOperationType,
+  isReceiveMessageOperationType,
+  groupMembershipKind,
+} from "./talkOperationTypes";
 
 describe("Talk operation type classification", () => {
   it("keeps SEND_MESSAGE (25) out of receive and read paths", () => {
@@ -11,10 +17,33 @@ describe("Talk operation type classification", () => {
     expect(isReceiveMessageOperationType("26")).toBe(true);
   });
 
-  it("recognizes read notifications and watermarks", () => {
+  it("recognizes read notifications, SEND_CHAT_CHECKED (40), and watermarks", () => {
     expect(isReadOperationType("55")).toBe(true);
+    expect(isReadOperationType("40")).toBe(true);
+    expect(isReadOperationType("SEND_CHAT_CHECKED")).toBe(true);
     expect(isReadOperationType("28")).toBe(true);
     expect(isReadOperationType("91")).toBe(true);
+  });
+
+  it("recognizes real reaction opcodes (139, 140, 154) and rejects legacy misclassified codes", () => {
+    expect(isReactionOperationType("139")).toBe(true);
+    expect(isReactionOperationType("SEND_REACTION")).toBe(true);
+    expect(isReactionOperationType("140")).toBe(true);
+    expect(isReactionOperationType("NOTIFIED_SEND_REACTION")).toBe(true);
+    expect(isReactionOperationType("154")).toBe(true);
+    expect(isReactionOperationType("NOTIFIED_GCS_REACTION")).toBe(true);
+    expect(isReactionOperationType("55")).toBe(false);
+    expect(isReactionOperationType("58")).toBe(false);
+    expect(isReactionOperationType("65")).toBe(false);
+  });
+
+  it("recognizes real destroy opcodes (64, 65) and rejects legacy misclassified codes", () => {
+    expect(isDestroyOperationType("64")).toBe(true);
+    expect(isDestroyOperationType("DESTROY_MESSAGE")).toBe(true);
+    expect(isDestroyOperationType("65")).toBe(true);
+    expect(isDestroyOperationType("NOTIFIED_DESTROY_MESSAGE")).toBe(true);
+    expect(isDestroyOperationType("7")).toBe(false);
+    expect(isDestroyOperationType("8")).toBe(false);
   });
 });
 
