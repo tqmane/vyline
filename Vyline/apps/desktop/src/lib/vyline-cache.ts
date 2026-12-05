@@ -125,21 +125,35 @@ function empty(): VylineClientDb {
   return { version: 1, profiles: {} };
 }
 
+const profileMemoryCache = new Map<string, VylineClientDb>();
+
 export function vylineClientLoad(accountId: string): VylineClientDb {
   if (!accountId || typeof localStorage === "undefined") return empty();
+  const cached = profileMemoryCache.get(accountId);
+  if (cached) return cached;
   try {
     const raw = localStorage.getItem(key(accountId));
     if (!raw) return empty();
     const parsed = JSON.parse(raw) as VylineClientDb;
     if (!parsed?.profiles) return empty();
+    profileMemoryCache.set(accountId, parsed);
     return parsed;
   } catch {
     return empty();
   }
 }
 
+export function vylineClientGetProfile(
+  accountId: string | null | undefined,
+  mid: string,
+): VylineClientProfile | undefined {
+  if (!accountId || !mid) return undefined;
+  return vylineClientLoad(accountId).profiles[mid];
+}
+
 export function vylineClientSave(accountId: string, db: VylineClientDb): void {
   if (!accountId || typeof localStorage === "undefined") return;
+  profileMemoryCache.set(accountId, db);
   try {
     localStorage.setItem(key(accountId), JSON.stringify(db));
   } catch {

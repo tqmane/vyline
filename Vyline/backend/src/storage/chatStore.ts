@@ -13,6 +13,7 @@ export {
   upsertMessages,
   markStoredMessagesReadThrough,
   recordMemberReadThrough,
+  updateMessageReactionLocal,
   markMessageRevoked,
   deleteLocalRevokedMessage,
   getLocalDeletedMessageIds,
