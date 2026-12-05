@@ -22,6 +22,14 @@ import { IosBackupBetaPanel } from "@/components/ios-backup-beta-panel";
 import { AndroidBackupPanel } from "@/components/android-backup-panel";
 import { AccountBackupStorage } from "@/components/account-backup-storage";
 import { CallRecordingLibrary } from "@/components/call-recording-library";
+import { QuickReactionPresetDialog } from "@/components/quick-reaction-preset-dialog";
+import {
+  quickReactionKey,
+  quickReactionLabel,
+  useQuickReactionPresets,
+} from "@/lib/quickReactionPresets";
+import { reactionSticonUrl } from "@/lib/reactionImages";
+import { hideBrokenMedia } from "@/utils/lineMedia";
 import { emitAppEvent, onAppEvent } from "@/lib/appEvents";
 import { isDesktopInteraction } from "@/lib/interactionEnvironment";
 import { QRCodeSVG } from "qrcode.react";
@@ -139,6 +147,8 @@ function SettingsSectionsForAccount({ onBack, section, setSection }: {
   const updateSelf = useStore((s) => s.updateSelf);
   const accountId = useStore((s) => s.accountId);
   const demoMode = useStore((s) => s.demoMode);
+  const quickReactionPresets = useQuickReactionPresets(accountId, demoMode);
+  const [quickReactionDialogOpen, setQuickReactionDialogOpen] = useState(false);
   const [nameDraft, setNameDraft] = useState(self.name);
   const [statusDraft, setStatusDraft] = useState(self.status);
   const [profileSaving, setProfileSaving] = useState(false);
@@ -318,7 +328,7 @@ function SettingsSectionsForAccount({ onBack, section, setSection }: {
               {n.label}
             </button>
           ))}
-          <div className="mt-3 border-t border-[var(--vy-border)] pt-2">
+          <div className="mt-3 border-t border-[var(--vy-border)] pb-4 pt-2">
             <AccountSwitcher context="settings" />
           </div>
         </nav>
@@ -521,6 +531,47 @@ function SettingsSectionsForAccount({ onBack, section, setSection }: {
                         ))}
                       </div>
                     </div>
+                    <Row
+                      title="クイックリアクションのプリセット"
+                      desc="ホバー時やリアクション一覧に表示する6つの絵文字を、所有しているLINE絵文字から自由に選べます"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="hidden items-center gap-1 rounded-full border border-[var(--vy-border)] bg-[var(--vy-surface-2)] px-2 py-1 sm:inline-flex">
+                          {quickReactionPresets.map((preset) => (
+                            <img
+                              key={quickReactionKey(preset)}
+                              src={
+                                preset.kind === "predefined"
+                                  ? reactionSticonUrl(preset.type)
+                                  : reactionSticonUrl(0, {
+                                      productId: preset.productId,
+                                      emojiId: preset.emojiId,
+                                    })
+                              }
+                              alt={quickReactionLabel(preset)}
+                              decoding="async"
+                              draggable={false}
+                              onError={hideBrokenMedia}
+                              className="h-4 w-4 object-contain"
+                            />
+                          ))}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setQuickReactionDialogOpen(true)}
+                          className="rounded-lg border border-[var(--vy-border)] bg-[var(--vy-surface-2)] px-3 py-1.5 text-xs font-medium text-[var(--vy-text)] transition-colors hover:bg-[color-mix(in_oklab,var(--vy-text)_10%,var(--vy-surface-2))]"
+                        >
+                          編集
+                        </button>
+                      </div>
+                    </Row>
+                    {quickReactionDialogOpen && (
+                      <QuickReactionPresetDialog
+                        accountId={accountId}
+                        demoMode={demoMode}
+                        onClose={() => setQuickReactionDialogOpen(false)}
+                      />
+                    )}
                     <Row title="コンパクト表示" desc="吹き出しの余白を狭くして情報量を増やします">
                       <Toggle
                         checked={settings.compactDensity}

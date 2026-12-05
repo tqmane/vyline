@@ -1,6 +1,14 @@
 import { reactionSticonUrl } from "@/lib/reactionImages";
 import { StickerEmojiPanel } from "@/components/sticker-emoji-panel";
+import { QuickReactionPresetDialog } from "@/components/quick-reaction-preset-dialog";
 import { canReactToMessage, reactToMessage } from "@/lib/messageActions";
+import {
+  matchesMessageReaction,
+  presetToReactionTarget,
+  quickReactionKey,
+  quickReactionLabel,
+  useQuickReactionPresets,
+} from "@/lib/quickReactionPresets";
 import { messageReaders } from "@/lib/messageReaders";
 import { memo, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -43,7 +51,9 @@ import {
   IconMore,
   IconEye,
   IconPlus,
+  IconSmile,
 } from "@/components/icons";
+import { vylineClientGetProfile } from "@/lib/vyline-cache";
 import { copyText, downloadUrl } from "@/utils/clipboard";
 import { mediaDownloadName } from "@/utils/mediaDownloadName";
 
@@ -912,22 +922,107 @@ function groupReactions(reactions: NonNullable<Message["reactions"]>, myMid?: st
   return [...byType.values()].filter((reaction) => reaction.emoji || REACTION_EMOJI[reaction.type]);
 }
 
-/** メニュー等で使う小さなリアクション画像 */
-function ReactionGlyph({ type }: { type: number }) {
+/** メニュー等で使う小さなリアクション画像（公式・所有絵文字両対応） */
+function ReactionGlyph({
+  type,
+  emoji,
+  size = "sm",
+}: {
+  type: number;
+  emoji?: NonNullable<Message["reactions"]>[number]["emoji"];
+  size?: "sm" | "md";
+}) {
   return (
-    <span className="relative inline-flex h-4 w-4 items-center justify-center">
+    <span
+      className={cn(
+        "relative inline-flex shrink-0 items-center justify-center",
+        size === "md" ? "h-5 w-5" : "h-4 w-4",
+      )}
+    >
       <img
-        src={reactionSticonUrl(type)}
-        alt={REACTION_EMOJI[type] ?? ""}
-        loading="lazy"
+        src={reactionSticonUrl(type, emoji)}
+        alt={emoji ? "絵文字" : (REACTION_EMOJI[type] ?? "")}
+        decoding="async"
         draggable={false}
         onError={hideBrokenMedia}
-        className="absolute inset-0 h-full w-full object-contain"
+        className="h-full w-full object-contain"
       />
-      <span className="hidden h-full w-full items-center justify-center text-xs">
-        {REACTION_EMOJI[type] ?? "…"}
+      <span className="hidden h-full w-full items-center justify-center text-sm">
+        {emoji ? "✨" : (REACTION_EMOJI[type] ?? "…")}
       </span>
     </span>
+  );
+}
+
+const REACTION_LABELS: Record<number, string> = {
+  2: "いいね",
+  3: "ハート",
+  4: "面白い",
+  5: "すごい",
+  6: "悲しい",
+  7: "びっくり",
+};
+
+function FloatingMessagePopover({
+  anchor,
+  align,
+  width = 272,
+  onClose,
+  ariaLabel,
+  children,
+}: {
+  anchor: { left: number; right: number; top: number; bottom: number };
+  align: "left" | "right";
+  width?: number;
+  onClose: () => void;
+  ariaLabel: string;
+  children: React.ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      if (ref.current && !ref.current.contains(event.target as Node)) {
+        onClose();
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [onClose]);
+
+  const vw = typeof window !== "undefined" ? window.innerWidth : 1024;
+  const vh = typeof window !== "undefined" ? window.innerHeight : 768;
+  const pad = 12;
+  const clampedWidth = Math.min(width, vw - pad * 2);
+  const rawLeft = align === "right" ? anchor.right - clampedWidth : anchor.left;
+  const left = Math.max(pad, Math.min(rawLeft, vw - clampedWidth - pad));
+  const openAbove = anchor.bottom + 260 > vh && anchor.top > vh - anchor.bottom;
+  const style: React.CSSProperties = openAbove
+    ? { left, bottom: Math.max(pad, vh - anchor.top + 6), width: clampedWidth }
+    : { left, top: Math.min(vh - pad - 120, anchor.bottom + 6), width: clampedWidth };
+
+  return (
+    <div
+      ref={ref}
+      role="dialog"
+      aria-label={ariaLabel}
+      style={style}
+      onClick={(event) => event.stopPropagation()}
+      className="vy-scale-in vy-floating-popover fixed z-50 rounded-2xl border border-[var(--vy-border)] bg-[color-mix(in_oklab,var(--vy-surface)_97%,var(--vy-bg))] p-2.5 shadow-2xl backdrop-blur-xl"
+    >
+      {children}
+    </div>
   );
 }
 
@@ -937,56 +1032,73 @@ function ReactionBadges({
   onDetails,
   detailsOpen,
   side,
+  resolveReactorName,
 }: {
   groups: ReactionGroup[];
   onReact: (type: number | NonNullable<Message["reactions"]>[number]["emoji"], mine: boolean) => void;
-  onDetails: () => void;
+  onDetails: (event: React.MouseEvent<HTMLButtonElement>) => void;
   detailsOpen: boolean;
   side: "left" | "right";
+  resolveReactorName: (mid: string) => string;
 }) {
   if (!groups.length) return null;
   return (
     <div
       className={cn(
-        "mt-1 flex flex-wrap gap-1 px-1",
+        "mt-1 flex flex-wrap items-center gap-1 px-0.5",
         side === "right" ? "justify-end" : "justify-start",
       )}
     >
-      {groups.map(({ key, type, emoji, count, mine }) => (
-        <button
-          key={key}
-          type="button"
-          onClick={() => onReact(emoji ?? type, mine)}
-          className={cn(
-            "flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-xs transition-colors hover:bg-[var(--vy-surface-2)]",
-            mine &&
-              "border-[var(--vy-accent)] bg-[color-mix(in_oklab,var(--vy-accent)_15%,transparent)]",
-          )}
-          style={{ borderColor: mine ? "var(--vy-accent)" : "var(--vy-border)" }}
-          aria-label={mine ? "リアクションを取り消す" : "リアクション"}
-        >
-          <img
-            src={reactionSticonUrl(type, emoji)}
-            alt={REACTION_EMOJI[type]}
-            loading="lazy"
-            draggable={false}
-            onError={hideBrokenMedia}
-            className="h-4 w-4 object-contain"
-          />
-          <span className="hidden h-4 w-4 items-center justify-center text-sm">
-            {REACTION_EMOJI[type]}
-          </span>
-          <span>{count}</span>
-        </button>
-      ))}
+      {groups.map(({ key, type, emoji, count, mine, items }) => {
+        const label = emoji ? "カスタム絵文字" : (REACTION_LABELS[type] ?? "リアクション");
+        const names = items.slice(0, 5).map((item) => resolveReactorName(item.fromMid));
+        const tooltip =
+          names.length > 0
+            ? `${label} (${count}): ${names.join("、")}${items.length > 5 ? ` 他${items.length - 5}人` : ""}`
+            : `${label} (${count})`;
+        return (
+          <button
+            key={key}
+            type="button"
+            onClick={() => onReact(emoji ?? type, mine)}
+            title={tooltip}
+            className={cn(
+              "inline-flex h-6 items-center gap-1 rounded-full border px-2 text-[0.72rem] font-medium tabular-nums transition-colors hover:bg-[var(--vy-surface-2)] focus-visible:ring-2 focus-visible:ring-[var(--vy-accent)] focus-visible:outline-none",
+              mine
+                ? "border-[var(--vy-accent)] bg-[color-mix(in_oklab,var(--vy-accent)_16%,transparent)] text-[var(--vy-text)]"
+                : "bg-[color-mix(in_oklab,var(--vy-surface)_85%,transparent)] text-[var(--vy-text-dim)] hover:text-[var(--vy-text)]",
+            )}
+            style={{ borderColor: mine ? "var(--vy-accent)" : "var(--vy-border)" }}
+            aria-label={mine ? `${label} ${count}件（クリックで取り消し）` : `${label} ${count}件`}
+          >
+            <img
+              src={reactionSticonUrl(type, emoji)}
+              alt={REACTION_EMOJI[type] ?? label}
+              loading="lazy"
+              draggable={false}
+              onError={hideBrokenMedia}
+              className="h-3.5 w-3.5 object-contain"
+            />
+            <span className="hidden h-3.5 w-3.5 items-center justify-center text-xs">
+              {REACTION_EMOJI[type]}
+            </span>
+            <span>{count}</span>
+          </button>
+        );
+      })}
       <button
         type="button"
         onClick={onDetails}
-        className="flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[0.68rem] text-[var(--vy-text-dim)] transition-colors hover:bg-[var(--vy-surface-2)] hover:text-[var(--vy-text)]"
+        className={cn(
+          "inline-flex h-6 items-center gap-0.5 rounded-full px-2 text-[0.68rem] transition-colors focus-visible:ring-2 focus-visible:ring-[var(--vy-accent)] focus-visible:outline-none",
+          detailsOpen
+            ? "bg-[var(--vy-accent)] text-[var(--vy-accent-contrast)]"
+            : "text-[var(--vy-text-dim)] hover:bg-[var(--vy-surface-2)] hover:text-[var(--vy-text)]",
+        )}
         aria-label="リアクションした人を表示"
         aria-expanded={detailsOpen}
       >
-        詳細
+        <span>詳細</span>
         <IconChevron size={11} className={cn("transition-transform", detailsOpen && "rotate-90")} />
       </button>
     </div>
@@ -1043,6 +1155,8 @@ export const MessageBubble = memo(
     const controllerTarget = useControllerPortalTarget();
     const isMe = message.authorId === "me";
     const accountId = useStore((s) => s.accountId);
+    const demoMode = useStore((s) => s.demoMode);
+    const quickReactionPresets = useQuickReactionPresets(accountId, demoMode);
     const settings = useStore((s) => s.settings);
     const streamerMode = settings.streamerMode;
     const privacy = privacyPresentation(settings);
@@ -1055,6 +1169,7 @@ export const MessageBubble = memo(
     const retryMessage = useStore((s) => s.retryMessage);
     const markChatRead = useStore((s) => s.markChatRead);
     const toggleReadersPanel = useStore((s) => s.toggleReadersPanel);
+    const closeReadersPanel = useStore((s) => s.closeReadersPanel);
     const showReaders = useStore(
       (s) => s.readersPanel?.chatId === chat.id && s.readersPanel.messageId === message.id,
     );
@@ -1093,11 +1208,22 @@ export const MessageBubble = memo(
     const [lightboxMedia, setLightboxMedia] = useState<Message | null>(null);
     const [partialCopyOpen, setPartialCopyOpen] = useState(false);
     const [emojiReactionOpen, setEmojiReactionOpen] = useState(false);
+    const [presetEditorOpen, setPresetEditorOpen] = useState(false);
     const [showReactionDetails, setShowReactionDetails] = useState(false);
+    const [readersAnchor, setReadersAnchor] = useState<{ left: number; right: number; top: number; bottom: number } | null>(null);
+    const [reactionDetailsAnchor, setReactionDetailsAnchor] = useState<{ left: number; right: number; top: number; bottom: number } | null>(null);
+    const [quickPickerAnchor, setQuickPickerAnchor] = useState<{ left: number; right: number; top: number; bottom: number } | null>(null);
+    const bubbleRowRef = useRef<HTMLDivElement>(null);
+    const captureAnchor = (el: HTMLElement | null) => {
+      const rect = (el ?? bubbleRowRef.current)?.getBoundingClientRect();
+      return rect
+        ? { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }
+        : { left: 160, right: 320, top: 160, bottom: 200 };
+    };
     useEffect(() => {
-      if (actionsOnly && !menu && !editing && !revokeRequest && !localDeleteOpen && !showOriginal && !showHistory && !partialCopyOpen && !emojiReactionOpen)
+      if (actionsOnly && !menu && !editing && !revokeRequest && !localDeleteOpen && !showOriginal && !showHistory && !partialCopyOpen && !emojiReactionOpen && !presetEditorOpen)
         onActionsClose?.();
-    }, [actionsOnly, menu, editing, revokeRequest, localDeleteOpen, showOriginal, showHistory, partialCopyOpen, emojiReactionOpen, onActionsClose]);
+    }, [actionsOnly, menu, editing, revokeRequest, localDeleteOpen, showOriginal, showHistory, partialCopyOpen, emojiReactionOpen, presetEditorOpen, onActionsClose]);
     const [swipeOffset, setSwipeOffset] = useState(0);
     const [combinationStickerPreview, setCombinationStickerPreview] = useState<string | null>(null);
     const partialCopyRef = useRef<HTMLTextAreaElement>(null);
@@ -1669,13 +1795,48 @@ export const MessageBubble = memo(
       message.status !== "sending" &&
       !message.id.startsWith("pending_");
 
-    const readers = messageReaders(message, chat, streamerMode);
-    const knownReaderCount = new Set([
-      ...(message.readBy ?? []),
-      ...Object.keys(message.readByAt ?? {}),
-    ]).size;
+    const readers = messageReaders(message, chat, streamerMode, {
+      selfMid: self?.mid,
+      accountId,
+    });
+    const knownReaderCount = readers.length;
     const groupReadCount = Math.max(knownReaderCount, message.readCount ?? 0);
     const previewReaders = readers.slice(0, 3);
+
+    const resolveReactorInfo = (fromMid: string) => {
+      if (fromMid === self?.mid) {
+        return {
+          name: maskPrivacyText("自分", settings),
+          avatar: memberGlyph(self?.avatar ?? "自", streamerMode),
+          avatarUrl: streamerMode ? undefined : self?.avatarUrl,
+          color: "var(--vy-accent)",
+        };
+      }
+      const member = chat.members?.find((entry) => entry.id === fromMid);
+      const cached = vylineClientGetProfile(accountId, fromMid);
+      const rawName =
+        member?.name ||
+        cached?.displayName ||
+        (chat.type === "friend" ? displayName(chat, false) : fromMid);
+      const resolvedName = maskPrivacyText(memberDisplayName(rawName, privacy.names), settings);
+      const resolvedAvatarUrl =
+        member?.avatarUrl ||
+        cached?.thumbnailUrl ||
+        (chat.type === "friend" ? chat.avatarUrl : undefined);
+      return {
+        name: resolvedName,
+        avatar: memberGlyph(member?.avatar ?? (resolvedName.charAt(0) || "•"), streamerMode),
+        avatarUrl: streamerMode ? undefined : resolvedAvatarUrl,
+        color: member?.color ?? (chat.type === "friend" ? chat.color : "#637381"),
+      };
+    };
+
+    const openReadersAt = (el: HTMLElement | null) => {
+      setShowReactionDetails(false);
+      setQuickPickerAnchor(null);
+      setReadersAnchor(captureAnchor(el));
+      toggleReadersPanel(chat.id, message.id);
+    };
 
     const readReceipt = (() => {
       if (isRevoked) return null;
@@ -1706,7 +1867,7 @@ export const MessageBubble = memo(
               data-vy-native-touch="true"
               onClick={(event) => {
                 event.stopPropagation();
-                toggleReadersPanel(chat.id, message.id);
+                openReadersAt(event.currentTarget);
               }}
               className="vy-read-trigger cursor-pointer focus-visible:ring-2 focus-visible:ring-[var(--vy-accent)] focus-visible:outline-none"
               aria-expanded={showReaders}
@@ -1720,28 +1881,25 @@ export const MessageBubble = memo(
               }
               title={showReaders ? "既読者一覧を閉じる" : "クリックして既読者を確認"}
             >
-              {previewReaders.length > 0 && !readersLoading && (
-                <span className="flex items-center -space-x-1" aria-hidden>
-                  {previewReaders.map((r) => {
-                    const mem = chat.members?.find((m) => m.id === r.id);
-                    return (
-                      <span
-                        key={r.id}
-                        className="inline-flex rounded-full ring-1 ring-[var(--vy-bg)]"
-                      >
-                        <Avatar
-                          glyph={memberGlyph(mem?.avatar ?? "•", streamerMode)}
-                          color={mem?.color ?? "#888"}
-                          size={14}
-                          imageUrl={streamerMode ? undefined : mem?.avatarUrl}
-                        />
-                      </span>
-                    );
-                  })}
+              {previewReaders.length > 0 && (
+                <span className="flex items-center -space-x-1.5" aria-hidden>
+                  {previewReaders.map((r) => (
+                    <span
+                      key={r.id}
+                      className="inline-flex rounded-full ring-1 ring-[var(--vy-bg)]"
+                    >
+                      <Avatar
+                        glyph={memberGlyph(r.avatar, streamerMode)}
+                        color={r.color}
+                        size={16}
+                        imageUrl={streamerMode ? undefined : r.avatarUrl}
+                      />
+                    </span>
+                  ))}
                 </span>
               )}
               <span>
-                {readersLoading
+                {readersLoading && groupReadCount === 0
                   ? "確認中…"
                   : groupReadCount > 0
                     ? `既読 ${groupReadCount}`
@@ -1771,14 +1929,7 @@ export const MessageBubble = memo(
     })();
 
     const reactionGroups = groupReactions(message.reactions ?? [], self?.mid);
-    const quickReactionTypes = [
-      { type: 2, label: "いいね" },
-      { type: 3, label: "ハート" },
-      { type: 4, label: "面白い" },
-      { type: 5, label: "すごい" },
-      { type: 6, label: "悲しい" },
-      { type: 7, label: "びっくり" },
-    ] as const;
+    const primaryQuickPreset = quickReactionPresets[0] ?? { kind: "predefined" as const, type: 2 as const };
 
     const quickReactionBar = canReactToMessage(message, chat) ? (
       <div
@@ -1786,19 +1937,23 @@ export const MessageBubble = memo(
         role="group"
         aria-label="クイックリアクション"
       >
-        {quickReactionTypes.map(({ type, label }) => {
+        {quickReactionPresets.map((preset) => {
+          const label = quickReactionLabel(preset);
           const mine =
-            message.reactions?.some((r) => r.fromMid === (self?.mid ?? "") && r.type === type) ??
-            false;
+            message.reactions?.some(
+              (r) => r.fromMid === (self?.mid ?? "") && matchesMessageReaction(preset, r),
+            ) ?? false;
+          const target = presetToReactionTarget(preset);
           return (
             <button
-              key={type}
+              key={quickReactionKey(preset)}
               type="button"
               onClick={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
-                react(type, mine);
+                react(target, mine);
                 setMenu(null);
+                setQuickPickerAnchor(null);
               }}
               aria-label={mine ? `${label}を取り消す` : `${label}でリアクション`}
               title={mine ? `${label}を取り消す` : label}
@@ -1808,7 +1963,11 @@ export const MessageBubble = memo(
                   "bg-[color-mix(in_oklab,var(--vy-accent)_20%,transparent)] ring-1 ring-[var(--vy-accent)]",
               )}
             >
-              <ReactionGlyph type={type} />
+              <ReactionGlyph
+                type={preset.kind === "predefined" ? preset.type : 0}
+                emoji={preset.kind === "emoji" ? preset : undefined}
+                size="md"
+              />
             </button>
           );
         })}
@@ -1818,6 +1977,7 @@ export const MessageBubble = memo(
             event.preventDefault();
             event.stopPropagation();
             setMenu(null);
+            setQuickPickerAnchor(null);
             setEmojiReactionOpen(true);
           }}
           aria-label="所有している絵文字でリアクション"
@@ -1825,6 +1985,21 @@ export const MessageBubble = memo(
           className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--vy-text-dim)] transition-colors hover:bg-[color-mix(in_oklab,var(--vy-text)_10%,transparent)] hover:text-[var(--vy-text)] focus-visible:ring-2 focus-visible:ring-[var(--vy-accent)] focus-visible:outline-none"
         >
           <IconPlus size={15} />
+        </button>
+        <button
+          type="button"
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            setMenu(null);
+            setQuickPickerAnchor(null);
+            setPresetEditorOpen(true);
+          }}
+          aria-label="クイックリアクションのプリセットを編集"
+          title="プリセットを編集"
+          className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--vy-text-dim)] transition-colors hover:bg-[color-mix(in_oklab,var(--vy-text)_10%,transparent)] hover:text-[var(--vy-text)] focus-visible:ring-2 focus-visible:ring-[var(--vy-accent)] focus-visible:outline-none"
+        >
+          <IconEdit size={14} />
         </button>
       </div>
     ) : undefined;
@@ -1865,6 +2040,14 @@ export const MessageBubble = memo(
               });
             }} />
         </ActionDialog>, controllerTarget ?? document.body,
+      )}
+      {presetEditorOpen && createPortal(
+        <QuickReactionPresetDialog
+          accountId={accountId}
+          demoMode={demoMode}
+          onClose={() => setPresetEditorOpen(false)}
+        />,
+        controllerTarget ?? document.body,
       )}
       {actionsOnly && showOriginal && createPortal(
         <ActionDialog title="編集前のメッセージ" onClose={() => setShowOriginal(false)}>
@@ -2095,51 +2278,47 @@ export const MessageBubble = memo(
       return `${yy}.${mm}.${dd} ${hh}:${min}`;
     };
 
-    const readerList = showReaders && (
-      <div
-        ref={(el) => {
-          if (el) {
-            requestAnimationFrame(() => {
-              el.scrollIntoView({ block: "nearest", behavior: "smooth" });
-            });
-          }
-        }}
-        className="vy-fade-in mt-1.5 min-w-52 max-w-72 rounded-xl border border-[var(--vy-border)] bg-[var(--vy-surface)] p-2 shadow-md"
-        role="region"
-        aria-label="既読者一覧"
-      >
-        <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-[var(--vy-border)] pb-1">
-          <span className="flex items-center gap-1.5 text-[0.72rem] font-semibold text-[var(--vy-text)]">
-            <IconEye size={13} className="text-[var(--vy-accent)]" />
-            {readersLoading
-              ? "既読者を確認中…"
-              : `既読 ${readers.length > 0 ? readers.length : groupReadCount}人`}
-          </span>
-          <button
-            type="button"
-            data-vy-native-touch="true"
-            onClick={(event) => {
-              event.stopPropagation();
-              toggleReadersPanel(chat.id, message.id);
-            }}
-            aria-label="既読者一覧を閉じる"
-            title="閉じる"
-            className="flex h-5 w-5 items-center justify-center rounded-full text-[var(--vy-text-dim)] transition-colors hover:bg-[var(--vy-surface-2)] hover:text-[var(--vy-text)] focus-visible:ring-2 focus-visible:ring-[var(--vy-accent)] focus-visible:outline-none"
-          >
-            <IconClose size={12} />
-          </button>
-        </div>
-        {readers.length > 0 ? (
-          <div className="flex max-h-48 flex-col gap-0.5 overflow-y-auto">
-            {readers.map((r) => {
-              const mem = chat.members?.find((m) => m.id === r.id);
-              return (
+    const readerList =
+      showReaders &&
+      createPortal(
+        <FloatingMessagePopover
+          anchor={readersAnchor ?? captureAnchor(null)}
+          align={isMe ? "right" : "left"}
+          width={276}
+          ariaLabel="既読者一覧"
+          onClose={() => closeReadersPanel()}
+        >
+          <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-[var(--vy-border)] pb-1.5">
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--vy-text)]">
+              <IconEye size={14} className="text-[var(--vy-accent)]" />
+              {readersLoading
+                ? "既読者を確認中…"
+                : `既読 ${readers.length > 0 ? readers.length : groupReadCount}人`}
+            </span>
+            <button
+              type="button"
+              data-vy-native-touch="true"
+              onClick={(event) => {
+                event.stopPropagation();
+                closeReadersPanel();
+              }}
+              aria-label="既読者一覧を閉じる"
+              title="閉じる (Esc)"
+              className="flex h-6 w-6 items-center justify-center rounded-full text-[var(--vy-text-dim)] transition-colors hover:bg-[var(--vy-surface-2)] hover:text-[var(--vy-text)] focus-visible:ring-2 focus-visible:ring-[var(--vy-accent)] focus-visible:outline-none"
+            >
+              <IconClose size={13} />
+            </button>
+          </div>
+          {readers.length > 0 ? (
+            <div className="vy-scroll flex max-h-60 flex-col gap-0.5 overflow-y-auto pr-0.5">
+              {readers.map((r) => (
                 <button
                   key={r.id}
                   type="button"
                   data-vy-native-touch="true"
                   onClick={(event) => {
                     event.stopPropagation();
+                    closeReadersPanel();
                     openMemberProfile(chat.id, r.id);
                   }}
                   title={
@@ -2147,13 +2326,13 @@ export const MessageBubble = memo(
                       ? `${r.name}・${new Date(r.readAt).toLocaleString("ja-JP")}`
                       : r.name
                   }
-                  className="flex items-center gap-2 rounded-lg px-1.5 py-1 text-xs text-[var(--vy-text)] transition-colors hover:bg-[var(--vy-surface-2)] focus-visible:ring-2 focus-visible:ring-[var(--vy-accent)] focus-visible:outline-none"
+                  className="flex items-center gap-2.5 rounded-xl px-2 py-1.5 text-xs text-[var(--vy-text)] transition-colors hover:bg-[var(--vy-surface-2)] focus-visible:ring-2 focus-visible:ring-[var(--vy-accent)] focus-visible:outline-none"
                 >
                   <Avatar
-                    glyph={memberGlyph(mem?.avatar ?? "•", streamerMode)}
-                    color={mem?.color ?? "#888"}
-                    size={22}
-                    imageUrl={streamerMode ? undefined : mem?.avatarUrl}
+                    glyph={memberGlyph(r.avatar, streamerMode)}
+                    color={r.color}
+                    size={26}
+                    imageUrl={streamerMode ? undefined : r.avatarUrl}
                   />
                   <span className="min-w-0 flex-1 truncate text-left font-medium">{r.name}</span>
                   {r.readAt != null && (
@@ -2162,47 +2341,57 @@ export const MessageBubble = memo(
                     </span>
                   )}
                 </button>
-              );
-            })}
-          </div>
-        ) : (
-          <p className="px-1 py-1 text-[0.72rem] text-[var(--vy-text-dim)]">
-            {readersLoading
-              ? "既読情報を取得しています…"
-              : (message.readCount ?? 0) > 0
-                ? "既読者の名前を取得できませんでした"
-                : "まだ既読者はいません"}
-          </p>
-        )}
-      </div>
-    );
-
-    const reactionDetails = showReactionDetails && reactionGroups.length > 0 && (
-      <div className="vy-fade-in mt-1 space-y-2 rounded-xl border border-[var(--vy-border)] bg-[var(--vy-surface-1)] p-2 text-xs">
-        {reactionGroups.map((group) => (
-          <div key={group.key} className="space-y-1.5">
-            <div className="flex items-center gap-1.5 font-medium text-[var(--vy-text)]">
-              <img
-                src={reactionSticonUrl(group.type, group.emoji)}
-                alt=""
-                loading="lazy"
-                draggable={false}
-                onError={hideBrokenMedia}
-                className="h-4 w-4 object-contain"
-              />
-              <span>{REACTION_EMOJI[group.type] ?? "絵文字"}</span>
-              <span className="text-[var(--vy-text-dim)]">{group.count}件</span>
+              ))}
             </div>
-            <div className="flex flex-wrap gap-1.5">
-              {group.items.map((reaction) => {
-                const member = chat.members?.find((entry) => entry.id === reaction.fromMid);
-                const name = maskPrivacyText(reaction.fromMid === self?.mid
-                  ? "自分"
-                  : member
-                    ? memberDisplayName(member.name, privacy.names)
-                    : chat.type === "friend"
-                      ? displayName(chat, privacy.names)
-                      : memberDisplayName(reaction.fromMid, privacy.names), settings);
+          ) : (
+            <p className="px-2 py-3 text-center text-xs text-[var(--vy-text-dim)]">
+              {readersLoading
+                ? "既読情報を取得しています…"
+                : (message.readCount ?? 0) > 0
+                  ? "既読者の名前を取得できませんでした"
+                  : "まだ既読者はいません"}
+            </p>
+          )}
+        </FloatingMessagePopover>,
+        controllerTarget ?? document.body,
+      );
+
+    const totalReactionCount = reactionGroups.reduce((sum, group) => sum + group.count, 0);
+    const reactionDetails =
+      showReactionDetails &&
+      reactionGroups.length > 0 &&
+      createPortal(
+        <FloatingMessagePopover
+          anchor={reactionDetailsAnchor ?? captureAnchor(null)}
+          align={isMe ? "right" : "left"}
+          width={284}
+          ariaLabel="リアクションした人"
+          onClose={() => setShowReactionDetails(false)}
+        >
+          <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-[var(--vy-border)] pb-1.5">
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-[var(--vy-text)]">
+              <span>リアクション</span>
+              <span className="rounded-full bg-[var(--vy-surface-2)] px-1.5 py-0.5 text-[0.68rem] tabular-nums text-[var(--vy-text-dim)]">
+                {totalReactionCount}
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowReactionDetails(false)}
+              aria-label="リアクション詳細を閉じる"
+              title="閉じる (Esc)"
+              className="flex h-6 w-6 items-center justify-center rounded-full text-[var(--vy-text-dim)] transition-colors hover:bg-[var(--vy-surface-2)] hover:text-[var(--vy-text)] focus-visible:ring-2 focus-visible:ring-[var(--vy-accent)] focus-visible:outline-none"
+            >
+              <IconClose size={13} />
+            </button>
+          </div>
+          <div className="vy-scroll flex max-h-60 flex-col gap-0.5 overflow-y-auto pr-0.5">
+            {reactionGroups.flatMap((group) =>
+              group.items.map((reaction) => {
+                const info = resolveReactorInfo(reaction.fromMid);
+                const label = group.emoji
+                  ? "絵文字"
+                  : (REACTION_LABELS[group.type] ?? REACTION_EMOJI[group.type] ?? "リアクション");
                 return (
                   <button
                     key={`${group.key}:${reaction.fromMid}`}
@@ -2210,21 +2399,56 @@ export const MessageBubble = memo(
                     data-vy-native-touch="true"
                     onClick={(event) => {
                       event.stopPropagation();
+                      setShowReactionDetails(false);
                       openMemberProfile(chat.id, reaction.fromMid);
                     }}
-                    title={`${name}・${new Date(reaction.atMillis).toLocaleString("ja-JP")}`}
-                    className="flex items-center gap-1 rounded-full bg-[var(--vy-surface-2)] px-2 py-0.5 text-[0.7rem] text-[var(--vy-text-dim)] transition-colors hover:text-[var(--vy-text)] focus-visible:ring-2 focus-visible:ring-[var(--vy-accent)] focus-visible:outline-none"
+                    title={`${info.name} · ${label} · ${new Date(reaction.atMillis).toLocaleString("ja-JP")}`}
+                    className="flex items-center gap-2.5 rounded-xl px-2 py-1.5 text-xs text-[var(--vy-text)] transition-colors hover:bg-[var(--vy-surface-2)] focus-visible:ring-2 focus-visible:ring-[var(--vy-accent)] focus-visible:outline-none"
                   >
-                    <span>{name}</span>
-                    <span className="opacity-70">{formatTime(reaction.atMillis)}</span>
+                    <Avatar
+                      glyph={info.avatar}
+                      color={info.color}
+                      size={26}
+                      imageUrl={info.avatarUrl}
+                    />
+                    <span className="min-w-0 flex-1 text-left">
+                      <span className="block truncate font-medium">{info.name}</span>
+                      <span className="block text-[0.66rem] tabular-nums text-[var(--vy-text-dim)]">
+                        {formatTime(reaction.atMillis)}
+                      </span>
+                    </span>
+                    <img
+                      src={reactionSticonUrl(group.type, group.emoji)}
+                      alt={label}
+                      loading="lazy"
+                      draggable={false}
+                      onError={hideBrokenMedia}
+                      className="h-5 w-5 shrink-0 object-contain"
+                    />
                   </button>
                 );
-              })}
-            </div>
+              }),
+            )}
           </div>
-        ))}
-      </div>
-    );
+        </FloatingMessagePopover>,
+        controllerTarget ?? document.body,
+      );
+
+    const quickPickerPopover =
+      quickPickerAnchor &&
+      quickReactionBar &&
+      createPortal(
+        <FloatingMessagePopover
+          anchor={quickPickerAnchor}
+          align={isMe ? "right" : "left"}
+          width={296}
+          ariaLabel="クイックリアクション"
+          onClose={() => setQuickPickerAnchor(null)}
+        >
+          <div onClick={() => setQuickPickerAnchor(null)}>{quickReactionBar}</div>
+        </FloatingMessagePopover>,
+        controllerTarget ?? document.body,
+      );
 
     const replyQuote = replied && (
       <ReplyQuote
@@ -2487,6 +2711,7 @@ export const MessageBubble = memo(
 
     return (
       <div
+        ref={bubbleRowRef}
         data-vy-message="true"
         role="group"
         aria-label={`${isMe ? "自分" : maskPrivacyText(memberDisplayName(author?.name ?? chat.name, privacy.names), settings)}のメッセージ・${formatTime(message.createdAt)}`}
@@ -2991,26 +3216,38 @@ export const MessageBubble = memo(
             );
           })()}
 
-          {metaLine}
-          {readerList}
           {reactionGroups.length > 0 && !isRevoked && (
             <>
               <ReactionBadges
                 groups={reactionGroups}
                 onReact={react}
-                onDetails={() => setShowReactionDetails((open) => !open)}
+                onDetails={(event) => {
+                  event.stopPropagation();
+                  if (showReactionDetails) {
+                    setShowReactionDetails(false);
+                    return;
+                  }
+                  if (showReaders) closeReadersPanel();
+                  setQuickPickerAnchor(null);
+                  setReactionDetailsAnchor(captureAnchor(event.currentTarget));
+                  setShowReactionDetails(true);
+                }}
                 detailsOpen={showReactionDetails}
                 side={isMe ? "right" : "left"}
+                resolveReactorName={(mid) => resolveReactorInfo(mid).name}
               />
               {reactionDetails}
             </>
           )}
+          {metaLine}
+          {readerList}
+          {quickPickerPopover}
         </div>
 
         {!isRevoked && !isMobileInteraction() && (
           <div
             className={cn(
-              "pointer-events-none hidden items-center gap-0.5 self-center rounded-full border border-[var(--vy-border)] bg-[color-mix(in_oklab,var(--vy-surface)_92%,transparent)] p-0.5 opacity-0 shadow-sm backdrop-blur transition-opacity group-hover/msg:pointer-events-auto group-hover/msg:opacity-100 group-focus-within/msg:pointer-events-auto group-focus-within/msg:opacity-100 md:flex",
+              "pointer-events-none z-10 hidden items-center gap-0.5 self-center rounded-full border border-[var(--vy-border)] bg-[color-mix(in_oklab,var(--vy-surface)_95%,transparent)] p-0.5 opacity-0 shadow-md backdrop-blur transition-opacity group-hover/msg:pointer-events-auto group-hover/msg:opacity-100 group-focus-within/msg:pointer-events-auto group-focus-within/msg:opacity-100 md:flex",
             )}
           >
             <button
@@ -3025,24 +3262,56 @@ export const MessageBubble = memo(
             >
               <IconReply size={14} />
             </button>
+            {canReactToMessage(message, chat) && (
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  if (quickPickerAnchor) {
+                    setQuickPickerAnchor(null);
+                    return;
+                  }
+                  if (showReaders) closeReadersPanel();
+                  setShowReactionDetails(false);
+                  setQuickPickerAnchor(captureAnchor(event.currentTarget));
+                }}
+                aria-label="リアクションを選択"
+                title="リアクション"
+                className={cn(
+                  "flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-[var(--vy-surface-2)] focus-visible:ring-2 focus-visible:ring-[var(--vy-accent)] focus-visible:outline-none",
+                  quickPickerAnchor
+                    ? "bg-[color-mix(in_oklab,var(--vy-accent)_18%,transparent)] text-[var(--vy-accent)]"
+                    : "text-[var(--vy-text-dim)] hover:text-[var(--vy-text)]",
+                )}
+              >
+                <IconSmile size={14} />
+              </button>
+            )}
             {canReactToMessage(message, chat) && (() => {
-              const likedByMe =
-                message.reactions?.some((r) => r.fromMid === (self?.mid ?? "") && r.type === 2) ?? false;
+              const primaryLabel = quickReactionLabel(primaryQuickPreset);
+              const primaryActive =
+                message.reactions?.some(
+                  (r) => r.fromMid === (self?.mid ?? "") && matchesMessageReaction(primaryQuickPreset, r),
+                ) ?? false;
+              const primaryTarget = presetToReactionTarget(primaryQuickPreset);
               return (
                 <button
                   type="button"
                   onClick={(event) => {
                     event.stopPropagation();
-                    react(2, likedByMe);
+                    react(primaryTarget, primaryActive);
                   }}
-                  aria-label={likedByMe ? "いいねを取り消す" : "いいねでリアクション"}
-                  title={likedByMe ? "いいねを取り消す" : "いいね"}
+                  aria-label={primaryActive ? `${primaryLabel}を取り消す` : `${primaryLabel}でリアクション`}
+                  title={primaryActive ? `${primaryLabel}を取り消す` : primaryLabel}
                   className={cn(
                     "flex h-7 w-7 items-center justify-center rounded-full transition-colors hover:bg-[var(--vy-surface-2)] focus-visible:ring-2 focus-visible:ring-[var(--vy-accent)] focus-visible:outline-none",
-                    likedByMe && "bg-[color-mix(in_oklab,var(--vy-accent)_18%,transparent)]",
+                    primaryActive && "bg-[color-mix(in_oklab,var(--vy-accent)_18%,transparent)]",
                   )}
                 >
-                  <ReactionGlyph type={2} />
+                  <ReactionGlyph
+                    type={primaryQuickPreset.kind === "predefined" ? primaryQuickPreset.type : 0}
+                    emoji={primaryQuickPreset.kind === "emoji" ? primaryQuickPreset : undefined}
+                  />
                 </button>
               );
             })()}
@@ -3051,7 +3320,7 @@ export const MessageBubble = memo(
                 type="button"
                 onClick={(event) => {
                   event.stopPropagation();
-                  toggleReadersPanel(chat.id, message.id);
+                  openReadersAt(event.currentTarget);
                 }}
                 aria-label={showReaders ? "既読者を閉じる" : "既読者を表示"}
                 aria-expanded={showReaders}
