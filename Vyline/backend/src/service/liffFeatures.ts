@@ -22,6 +22,46 @@ const LIFF_FETCH_BASE_DELAY = 800; // ms
 
 export class LiffNotLoggedInError extends Error {}
 
+export type LiffApiErrorStatus = 400 | 401 | 403 | 404 | 429 | 502 | 503;
+
+export class LiffApiError extends Error {
+  constructor(
+    readonly status: LiffApiErrorStatus,
+    readonly userMessage: string,
+    detail?: string,
+  ) {
+    super(detail ?? userMessage);
+    this.name = "LiffApiError";
+  }
+}
+
+function createLiffApiError(status: number): LiffApiError {
+  const detail = `LIFF API ${status}`;
+  if (status === 401) {
+    return new LiffApiError(401, "LIFF の認証に失敗しました。再読み込みしてください。", detail);
+  }
+  if (status === 403) {
+    return new LiffApiError(403, "この操作を実行する権限がありません。", detail);
+  }
+  if (status === 404) {
+    return new LiffApiError(404, "対象が見つかりませんでした。", detail);
+  }
+  if (status === 429) {
+    return new LiffApiError(
+      429,
+      "リクエストが多すぎます。しばらくしてから再試行してください。",
+      detail,
+    );
+  }
+  if (status === 400) {
+    return new LiffApiError(400, "リクエストを処理できませんでした。", detail);
+  }
+  if (status === 503) {
+    return new LiffApiError(503, "LINE サービスが一時的に利用できません。", detail);
+  }
+  return new LiffApiError(502, "LINE サービスとの通信に失敗しました。", detail);
+}
+
 /** 各機能の LIFF アプリ ID（HTML の <env data-liff-id> / ページ JS から特定） */
 export const LIFF_APPS = {
   ladder: "1505962409-q8wjRbnd",
@@ -59,17 +99,72 @@ function clientMap<T>(maps: WeakMap<VylineClient, Map<string, T>>, client: Vylin
   return map;
 }
 
+function invalidateCreds(client: VylineClient, key: string): void {
+  clientMap(credsCache, client).delete(key);
+}
+
+function isLiffUnauthorizedPayload(value: unknown): boolean {
+  if (!value || typeof value !== "object" || !("statusCode" in value)) return false;
+  const code = (value as { statusCode?: unknown }).statusCode;
+  return code === 401 || code === "401";
+}
+
+async function withLiffAuthRetry<T>(
+  client: VylineClient,
+  cacheKey: string,
+  loadCreds: (forceRefresh: boolean) => Promise<LiffCreds>,
+  run: (creds: LiffCreds) => Promise<T>,
+): Promise<T> {
+  const creds = await loadCreds(false);
+  try {
+    const first = await run(creds);
+    if (!isLiffUnauthorizedPayload(first)) return first;
+    invalidateCreds(client, cacheKey);
+    const freshCreds = await loadCreds(true);
+    return await run(freshCreds);
+  } catch (error) {
+    if (error instanceof LiffApiError && error.status === 401) {
+      invalidateCreds(client, cacheKey);
+      const freshCreds = await loadCreds(true);
+      return await run(freshCreds);
+    }
+    throw error;
+  }
+}
+
+function callLiff<T>(
+  accountId: string,
+  app: keyof typeof LIFF_APPS,
+  chatMid: string,
+  run: (creds: LiffCreds) => Promise<T>,
+): Promise<T> {
+  const client = requireClient(accountId);
+  const liffId = LIFF_APPS[app];
+  const cacheKey = `${liffId}:${chatMid}`;
+  return withLiffAuthRetry(
+    client,
+    cacheKey,
+    (force) => getCreds(client, liffId, chatMid, force),
+    run,
+  );
+}
+
 async function getCreds(
   client: VylineClient,
   liffId: string,
   chatMid?: string,
+  forceRefresh = false,
 ): Promise<LiffCreds> {
   const cache = clientMap(credsCache, client);
   const inflights = clientMap(credsInflight, client);
   const key = `${liffId}:${chatMid ?? ""}`;
-  const cached = cache.get(key);
-  if (cached && Date.now() - cached.at < CREDS_TTL_MS) {
-    return cached.creds;
+  if (!forceRefresh) {
+    const cached = cache.get(key);
+    if (cached && Date.now() - cached.at < CREDS_TTL_MS) {
+      return cached.creds;
+    }
+  } else {
+    cache.delete(key);
   }
   const inflight = inflights.get(key);
   if (inflight) {
@@ -105,12 +200,17 @@ async function getCreds(
 async function getCredsWithoutUserContext(
   client: VylineClient,
   liffId: string,
+  forceRefresh = false,
 ): Promise<LiffCreds> {
   const cache = clientMap(credsCache, client);
   const inflights = clientMap(credsInflight, client);
   const key = `sticker-shop-user-context:${liffId}`;
-  const cached = cache.get(key);
-  if (cached && Date.now() - cached.at < CREDS_TTL_MS) return cached.creds;
+  if (!forceRefresh) {
+    const cached = cache.get(key);
+    if (cached && Date.now() - cached.at < CREDS_TTL_MS) return cached.creds;
+  } else {
+    cache.delete(key);
+  }
   const inflight = inflights.get(key);
   if (inflight) return inflight;
   const job = (async (): Promise<LiffCreds> => {
@@ -205,7 +305,7 @@ async function liffFetch(
     log.info({ ms: Date.now() - t0, status: res.status }, "liff fetch");
     if (!res.ok) {
       log.error({ status: res.status, responseBytes: text.length }, "liff http error");
-      throw new Error(`LIFF API ${res.status}`);
+      throw createLiffApiError(res.status);
     }
     if (!text) return null;
     try {
@@ -214,6 +314,9 @@ async function liffFetch(
       return text;
     }
   } catch (err) {
+    if (err instanceof LiffApiError) {
+      throw err;
+    }
     if ((err as Error).name === "AbortError") {
       log.error("liff fetch timed out");
       throw new Error("LIFF fetch timed out");
@@ -290,23 +393,47 @@ export async function checkStickerGiftEligibility(
   accountId: string,
 ): Promise<Array<{ name: string; pictureUrl?: string; giftable: boolean; code: number | null }>> {
   const client = requireClient(accountId);
-  const creds = await getCredsWithoutUserContext(client, LIFF_APPS.stickerShop);
-  const baseHeaders = {
-    Authorization: `Bearer ${creds.accessToken}`,
-    "X-Line-Shop-Credential-Type": "access_token",
-    "X-LAL": "ja_JP",
-    Accept: "application/x-thrift, application/vnd.apache.thrift.json; charset=utf-8",
-    "Content-Type": "application/x-thrift, application/vnd.apache.thrift.json; charset=utf-8",
-    Origin: "https://stickershop.line.me",
-    Referer: "https://stickershop.line.me/",
+  const liffId = LIFF_APPS.stickerShop;
+  const cacheKey = `sticker-shop-user-context:${liffId}`;
+  let creds = await getCredsWithoutUserContext(client, liffId, false);
+  let refreshed = false;
+  const runStickerLiff = async (bodyText: string): Promise<unknown> => {
+    const invoke = (activeCreds: LiffCreds) =>
+      liffFetch("https://stickershop.line.me/api/liff", activeCreds, {
+        method: "POST",
+        bodyText,
+        headers: {
+          Authorization: `Bearer ${activeCreds.accessToken}`,
+          "X-Line-Shop-Credential-Type": "access_token",
+          "X-LAL": "ja_JP",
+          Accept: "application/x-thrift, application/vnd.apache.thrift.json; charset=utf-8",
+          "Content-Type": "application/x-thrift, application/vnd.apache.thrift.json; charset=utf-8",
+          Origin: "https://stickershop.line.me",
+          Referer: "https://stickershop.line.me/",
+        },
+        maxRetries: 0,
+      });
+    try {
+      const first = await invoke(creds);
+      if (!refreshed && isLiffUnauthorizedPayload(first)) {
+        refreshed = true;
+        invalidateCreds(client, cacheKey);
+        creds = await getCredsWithoutUserContext(client, liffId, true);
+        return await invoke(creds);
+      }
+      return first;
+    } catch (error) {
+      if (!refreshed && error instanceof LiffApiError && error.status === 401) {
+        refreshed = true;
+        invalidateCreds(client, cacheKey);
+        creds = await getCredsWithoutUserContext(client, liffId, true);
+        return await invoke(creds);
+      }
+      throw error;
+    }
   };
   const profiles = extractStickerFriendProfiles(
-    await liffFetch("https://stickershop.line.me/api/liff", creds, {
-      method: "POST",
-      bodyText: '[1,"getFriendProfiles",1,0,{"2":{"rec":{}}}]',
-      headers: baseHeaders,
-      maxRetries: 0,
-    }),
+    await runStickerLiff('[1,"getFriendProfiles",1,0,{"2":{"rec":{}}}]'),
   );
   const unique = new Map(
     profiles.map((profile) => [`${profile.name}\u0000${profile.token}`, profile]),
@@ -318,12 +445,9 @@ export async function checkStickerGiftEligibility(
     code: number | null;
   }> = [];
   for (const profile of unique.values()) {
-    const response = await liffFetch("https://stickershop.line.me/api/liff", creds, {
-      method: "POST",
-      bodyText: `[1,"canFriendReceiveGift",1,0,{"2":{"rec":{"1":{"str":"stickershop"},"2":{"str":"30372800"},"3":{"str":"${profile.token}"}}}}]`,
-      headers: baseHeaders,
-      maxRetries: 0,
-    });
+    const response = await runStickerLiff(
+      `[1,"canFriendReceiveGift",1,0,{"2":{"rec":{"1":{"str":"stickershop"},"2":{"str":"30372800"},"3":{"str":"${profile.token}"}}}}]`,
+    );
     const result = stickerGiftResult(response);
     results.push({
       name: profile.name,
@@ -346,11 +470,11 @@ function pollChatId(chatMid: string): string {
 // ── あみだくじ (w.line.me/ladder) ─────────────────────────────
 
 export async function ladderMembers(accountId: string, chatMid: string): Promise<unknown> {
-  const client = requireClient(accountId);
-  const creds = await getCreds(client, LIFF_APPS.ladder, chatMid);
-  return liffFetch(`https://w.line.me/ladder/user-api/v1/member/list/${chatMid}`, creds, {
-    headers: { "X-LINE-ACCEPT-LANGUAGE": "ja" },
-  });
+  return callLiff(accountId, "ladder", chatMid, (creds) =>
+    liffFetch(`https://w.line.me/ladder/user-api/v1/member/list/${chatMid}`, creds, {
+      headers: { "X-LINE-ACCEPT-LANGUAGE": "ja" },
+    }),
+  );
 }
 
 export async function ladderGenerate(
@@ -359,18 +483,18 @@ export async function ladderGenerate(
   memberIds: string[],
   options: string[],
 ): Promise<unknown> {
-  const client = requireClient(accountId);
-  const creds = await getCreds(client, LIFF_APPS.ladder, chatMid);
-  return liffFetch("https://w.line.me/ladder/user-api/v1/ladder/generate", creds, {
-    method: "POST",
-    body: { chatTypeId: chatMid, memberIds, options, deviceOS: "ios", region: "JP" },
-    headers: {
-      "X-LINE-ACCEPT-LANGUAGE": "ja",
-      "Content-Type": "application/json",
-      Origin: W_LINE_ORIGIN,
-      Referer: W_LINE_REFERER,
-    },
-  });
+  return callLiff(accountId, "ladder", chatMid, (creds) =>
+    liffFetch("https://w.line.me/ladder/user-api/v1/ladder/generate", creds, {
+      method: "POST",
+      body: { chatTypeId: chatMid, memberIds, options, deviceOS: "ios", region: "JP" },
+      headers: {
+        "X-LINE-ACCEPT-LANGUAGE": "ja",
+        "Content-Type": "application/json",
+        Origin: W_LINE_ORIGIN,
+        Referer: W_LINE_REFERER,
+      },
+    }),
+  );
 }
 
 export async function ladderResult(
@@ -378,11 +502,11 @@ export async function ladderResult(
   chatMid: string,
   hash: string,
 ): Promise<unknown> {
-  const client = requireClient(accountId);
-  const creds = await getCreds(client, LIFF_APPS.ladder, chatMid);
-  return liffFetch(`https://w.line.me/ladder/user-api/v1/ladder/result/${hash}?sort=end`, creds, {
-    headers: { "X-LINE-ACCEPT-LANGUAGE": "ja" },
-  });
+  return callLiff(accountId, "ladder", chatMid, (creds) =>
+    liffFetch(`https://w.line.me/ladder/user-api/v1/ladder/result/${hash}?sort=end`, creds, {
+      headers: { "X-LINE-ACCEPT-LANGUAGE": "ja" },
+    }),
+  );
 }
 
 /** 結果メッセージをグループに送信 */
@@ -391,13 +515,13 @@ export async function ladderMessage(
   chatMid: string,
   hash: string,
 ): Promise<unknown> {
-  const client = requireClient(accountId);
-  const creds = await getCreds(client, LIFF_APPS.ladder, chatMid);
-  return liffFetch("https://w.line.me/ladder/user-api/v1/ladder/message", creds, {
-    method: "POST",
-    body: { ladderHash: hash },
-    headers: { "Content-Type": "application/json", Origin: W_LINE_ORIGIN, Referer: W_LINE_REFERER },
-  });
+  return callLiff(accountId, "ladder", chatMid, (creds) =>
+    liffFetch("https://w.line.me/ladder/user-api/v1/ladder/message", creds, {
+      method: "POST",
+      body: { ladderHash: hash },
+      headers: { "Content-Type": "application/json", Origin: W_LINE_ORIGIN, Referer: W_LINE_REFERER },
+    }),
+  );
 }
 
 // ── スケジュール (schedule-web.line.me) ────────────────────────
@@ -409,19 +533,19 @@ export async function scheduleCreate(
   chatMid: string,
   data: { name: string; description?: string; candidates: number[]; pictureId?: number },
 ): Promise<unknown> {
-  const client = requireClient(accountId);
-  const creds = await getCreds(client, LIFF_APPS.schedule, chatMid);
-  return liffFetch(`${SCHEDULE_BASE}/events`, creds, {
-    method: "POST",
-    body: {
-      name: data.name,
-      description: data.description ?? "",
-      candidates: data.candidates.map((c) => Math.floor(c / 1000)),
-      pictureId: data.pictureId ?? 27,
-    },
-    tokenHeader: "liff-id",
-    headers: { "Content-Type": "application/json", Origin: "https://schedule-web.line.me" },
-  });
+  return callLiff(accountId, "schedule", chatMid, (creds) =>
+    liffFetch(`${SCHEDULE_BASE}/events`, creds, {
+      method: "POST",
+      body: {
+        name: data.name,
+        description: data.description ?? "",
+        candidates: data.candidates.map((c) => Math.floor(c / 1000)),
+        pictureId: data.pictureId ?? 27,
+      },
+      tokenHeader: "liff-id",
+      headers: { "Content-Type": "application/json", Origin: "https://schedule-web.line.me" },
+    }),
+  );
 }
 
 export async function scheduleAnswer(
@@ -431,14 +555,14 @@ export async function scheduleAnswer(
   answers: { candidate: number; status: string }[],
   comment?: string,
 ): Promise<unknown> {
-  const client = requireClient(accountId);
-  const creds = await getCreds(client, LIFF_APPS.schedule, chatMid);
-  return liffFetch(`${SCHEDULE_BASE}/events/${eventId}/answer`, creds, {
-    method: "POST",
-    body: { answers, comment: comment ?? "" },
-    tokenHeader: "liff-id",
-    headers: { "Content-Type": "application/json", Origin: "https://schedule-web.line.me" },
-  });
+  return callLiff(accountId, "schedule", chatMid, (creds) =>
+    liffFetch(`${SCHEDULE_BASE}/events/${eventId}/answer`, creds, {
+      method: "POST",
+      body: { answers, comment: comment ?? "" },
+      tokenHeader: "liff-id",
+      headers: { "Content-Type": "application/json", Origin: "https://schedule-web.line.me" },
+    }),
+  );
 }
 
 export async function scheduleShare(
@@ -448,14 +572,14 @@ export async function scheduleShare(
   groupEncIds: string[],
   comment?: string,
 ): Promise<unknown> {
-  const client = requireClient(accountId);
-  const creds = await getCreds(client, LIFF_APPS.schedule, chatMid);
-  return liffFetch(`${SCHEDULE_BASE}/events/${eventId}/share`, creds, {
-    method: "POST",
-    body: { groupEncIds, comment: comment ?? "" },
-    tokenHeader: "liff-id",
-    headers: { "Content-Type": "application/json", Origin: "https://schedule-web.line.me" },
-  });
+  return callLiff(accountId, "schedule", chatMid, (creds) =>
+    liffFetch(`${SCHEDULE_BASE}/events/${eventId}/share`, creds, {
+      method: "POST",
+      body: { groupEncIds, comment: comment ?? "" },
+      tokenHeader: "liff-id",
+      headers: { "Content-Type": "application/json", Origin: "https://schedule-web.line.me" },
+    }),
+  );
 }
 
 export async function scheduleEvent(
@@ -463,30 +587,30 @@ export async function scheduleEvent(
   chatMid: string,
   eventId: string,
 ): Promise<unknown> {
-  const client = requireClient(accountId);
-  const creds = await getCreds(client, LIFF_APPS.schedule, chatMid);
-  return liffFetch(`${SCHEDULE_BASE}/events/${eventId}`, creds, { tokenHeader: "liff-id" });
+  return callLiff(accountId, "schedule", chatMid, (creds) =>
+    liffFetch(`${SCHEDULE_BASE}/events/${eventId}`, creds, { tokenHeader: "liff-id" }),
+  );
 }
 
 export async function scheduleGroups(accountId: string, chatMid: string): Promise<unknown> {
-  const client = requireClient(accountId);
-  const creds = await getCreds(client, LIFF_APPS.schedule, chatMid);
-  return liffFetch(`${SCHEDULE_BASE}/graph/groups`, creds, { tokenHeader: "liff-id" });
+  return callLiff(accountId, "schedule", chatMid, (creds) =>
+    liffFetch(`${SCHEDULE_BASE}/graph/groups`, creds, { tokenHeader: "liff-id" }),
+  );
 }
 
 /** 特定グループの encId を取得（チャット単体で共有可能。名前マッチング不要） */
 export async function scheduleGroup(accountId: string, chatMid: string): Promise<unknown> {
-  const client = requireClient(accountId);
-  const creds = await getCreds(client, LIFF_APPS.schedule, chatMid);
-  return liffFetch(`${SCHEDULE_BASE}/graph/groups/${chatMid}`, creds, {
-    tokenHeader: "liff-id",
-  });
+  return callLiff(accountId, "schedule", chatMid, (creds) =>
+    liffFetch(`${SCHEDULE_BASE}/graph/groups/${chatMid}`, creds, {
+      tokenHeader: "liff-id",
+    }),
+  );
 }
 
 export async function scheduleFriends(accountId: string, chatMid: string): Promise<unknown> {
-  const client = requireClient(accountId);
-  const creds = await getCreds(client, LIFF_APPS.schedule, chatMid);
-  return liffFetch(`${SCHEDULE_BASE}/graph/friends`, creds, { tokenHeader: "liff-id" });
+  return callLiff(accountId, "schedule", chatMid, (creds) =>
+    liffFetch(`${SCHEDULE_BASE}/graph/friends`, creds, { tokenHeader: "liff-id" }),
+  );
 }
 
 // ── アンケート (w.line.me/poll) ───────────────────────────────
@@ -506,42 +630,42 @@ export async function pollCreate(
     choiceList: { text: string }[];
   },
 ): Promise<unknown> {
-  const client = requireClient(accountId);
-  const creds = await getCreds(client, LIFF_APPS.poll, chatMid);
-  return liffFetch(`${POLL_BASE}/create`, creds, {
-    method: "POST",
-    body: {
-      questionType: "TEXT",
-      title: data.title,
-      lineProfile: {},
-      multiple: data.multiple ?? true,
-      anonymous: data.anonymous ?? false,
-      editable: data.editable ?? true,
-      ...(data.closeDate ? { closeDate: data.closeDate } : {}),
-      titleImage: {},
-      choiceList: data.choiceList.map((c) => ({ imageAttachment: {}, text: c.text })),
-    },
-    headers: {
-      "Content-Type": "application/json",
-      "X-LINE-Chat-ID": pollChatId(chatMid),
-      Region: "JP",
-      Origin: POLL_ORIGIN,
-      Referer: POLL_REFERER,
-    },
-  });
+  return callLiff(accountId, "poll", chatMid, (creds) =>
+    liffFetch(`${POLL_BASE}/create`, creds, {
+      method: "POST",
+      body: {
+        questionType: "TEXT",
+        title: data.title,
+        lineProfile: {},
+        multiple: data.multiple ?? true,
+        anonymous: data.anonymous ?? false,
+        editable: data.editable ?? true,
+        ...(data.closeDate ? { closeDate: data.closeDate } : {}),
+        titleImage: {},
+        choiceList: data.choiceList.map((c) => ({ imageAttachment: {}, text: c.text })),
+      },
+      headers: {
+        "Content-Type": "application/json",
+        "X-LINE-Chat-ID": pollChatId(chatMid),
+        Region: "JP",
+        Origin: POLL_ORIGIN,
+        Referer: POLL_REFERER,
+      },
+    }),
+  );
 }
 
 export async function pollList(accountId: string, chatMid: string): Promise<unknown> {
-  const client = requireClient(accountId);
-  const creds = await getCreds(client, LIFF_APPS.poll, chatMid);
-  return liffFetch(`${POLL_BASE}/list?count=20`, creds, {
-    headers: {
-      "X-LINE-Chat-ID": pollChatId(chatMid),
-      Region: "JP",
-      Origin: POLL_ORIGIN,
-      Referer: POLL_REFERER,
-    },
-  });
+  return callLiff(accountId, "poll", chatMid, (creds) =>
+    liffFetch(`${POLL_BASE}/list?count=20`, creds, {
+      headers: {
+        "X-LINE-Chat-ID": pollChatId(chatMid),
+        Region: "JP",
+        Origin: POLL_ORIGIN,
+        Referer: POLL_REFERER,
+      },
+    }),
+  );
 }
 
 export async function pollVote(
@@ -550,19 +674,19 @@ export async function pollVote(
   questionId: string,
   choiceIds: string[],
 ): Promise<unknown> {
-  const client = requireClient(accountId);
-  const creds = await getCreds(client, LIFF_APPS.poll, chatMid);
-  return liffFetch(`${POLL_BASE}/${questionId}/vote`, creds, {
-    method: "POST",
-    body: choiceIds,
-    headers: {
-      "Content-Type": "application/json",
-      "X-LINE-Chat-ID": pollChatId(chatMid),
-      Region: "JP",
-      Origin: POLL_ORIGIN,
-      Referer: POLL_REFERER,
-    },
-  });
+  return callLiff(accountId, "poll", chatMid, (creds) =>
+    liffFetch(`${POLL_BASE}/${questionId}/vote`, creds, {
+      method: "POST",
+      body: choiceIds,
+      headers: {
+        "Content-Type": "application/json",
+        "X-LINE-Chat-ID": pollChatId(chatMid),
+        Region: "JP",
+        Origin: POLL_ORIGIN,
+        Referer: POLL_REFERER,
+      },
+    }),
+  );
 }
 
 export async function pollQuestion(
@@ -570,16 +694,16 @@ export async function pollQuestion(
   chatMid: string,
   questionId: string,
 ): Promise<unknown> {
-  const client = requireClient(accountId);
-  const creds = await getCreds(client, LIFF_APPS.poll, chatMid);
-  return liffFetch(`${POLL_BASE}/${questionId}`, creds, {
-    headers: {
-      "X-LINE-Chat-ID": pollChatId(chatMid),
-      Region: "JP",
-      Origin: POLL_ORIGIN,
-      Referer: POLL_REFERER,
-    },
-  });
+  return callLiff(accountId, "poll", chatMid, (creds) =>
+    liffFetch(`${POLL_BASE}/${questionId}`, creds, {
+      headers: {
+        "X-LINE-Chat-ID": pollChatId(chatMid),
+        Region: "JP",
+        Origin: POLL_ORIGIN,
+        Referer: POLL_REFERER,
+      },
+    }),
+  );
 }
 
 export async function pollClose(
@@ -587,16 +711,16 @@ export async function pollClose(
   chatMid: string,
   questionId: string,
 ): Promise<unknown> {
-  const client = requireClient(accountId);
-  const creds = await getCreds(client, LIFF_APPS.poll, chatMid);
-  return liffFetch(`${POLL_BASE}/${questionId}/close`, creds, {
-    headers: {
-      "X-LINE-Chat-ID": pollChatId(chatMid),
-      Region: "JP",
-      Origin: POLL_ORIGIN,
-      Referer: POLL_REFERER,
-    },
-  });
+  return callLiff(accountId, "poll", chatMid, (creds) =>
+    liffFetch(`${POLL_BASE}/${questionId}/close`, creds, {
+      headers: {
+        "X-LINE-Chat-ID": pollChatId(chatMid),
+        Region: "JP",
+        Origin: POLL_ORIGIN,
+        Referer: POLL_REFERER,
+      },
+    }),
+  );
 }
 
 export async function pollRemove(
@@ -604,16 +728,16 @@ export async function pollRemove(
   chatMid: string,
   questionId: string,
 ): Promise<unknown> {
-  const client = requireClient(accountId);
-  const creds = await getCreds(client, LIFF_APPS.poll, chatMid);
-  return liffFetch(`${POLL_BASE}/${questionId}/remove`, creds, {
-    headers: {
-      "X-LINE-Chat-ID": pollChatId(chatMid),
-      Region: "JP",
-      Origin: POLL_ORIGIN,
-      Referer: POLL_REFERER,
-    },
-  });
+  return callLiff(accountId, "poll", chatMid, (creds) =>
+    liffFetch(`${POLL_BASE}/${questionId}/remove`, creds, {
+      headers: {
+        "X-LINE-Chat-ID": pollChatId(chatMid),
+        Region: "JP",
+        Origin: POLL_ORIGIN,
+        Referer: POLL_REFERER,
+      },
+    }),
+  );
 }
 
 export async function pollAnnounce(
@@ -621,17 +745,17 @@ export async function pollAnnounce(
   chatMid: string,
   questionId: string,
 ): Promise<unknown> {
-  const client = requireClient(accountId);
-  const creds = await getCreds(client, LIFF_APPS.poll, chatMid);
-  return liffFetch(`${POLL_BASE}/${questionId}/announce`, creds, {
-    method: "POST",
-    headers: {
-      "X-LINE-Chat-ID": pollChatId(chatMid),
-      Region: "JP",
-      Origin: POLL_ORIGIN,
-      Referer: POLL_REFERER,
-    },
-  });
+  return callLiff(accountId, "poll", chatMid, (creds) =>
+    liffFetch(`${POLL_BASE}/${questionId}/announce`, creds, {
+      method: "POST",
+      headers: {
+        "X-LINE-Chat-ID": pollChatId(chatMid),
+        Region: "JP",
+        Origin: POLL_ORIGIN,
+        Referer: POLL_REFERER,
+      },
+    }),
+  );
 }
 
 export async function pollRemind(
@@ -639,15 +763,15 @@ export async function pollRemind(
   chatMid: string,
   questionId: string,
 ): Promise<unknown> {
-  const client = requireClient(accountId);
-  const creds = await getCreds(client, LIFF_APPS.poll, chatMid);
-  return liffFetch(`${POLL_BASE}/${questionId}/remind`, creds, {
-    method: "POST",
-    headers: {
-      "X-LINE-Chat-ID": pollChatId(chatMid),
-      Region: "JP",
-      Origin: POLL_ORIGIN,
-      Referer: POLL_REFERER,
-    },
-  });
+  return callLiff(accountId, "poll", chatMid, (creds) =>
+    liffFetch(`${POLL_BASE}/${questionId}/remind`, creds, {
+      method: "POST",
+      headers: {
+        "X-LINE-Chat-ID": pollChatId(chatMid),
+        Region: "JP",
+        Origin: POLL_ORIGIN,
+        Referer: POLL_REFERER,
+      },
+    }),
+  );
 }
