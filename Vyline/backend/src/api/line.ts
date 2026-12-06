@@ -82,6 +82,7 @@ import {
   uploadNoteMedia,
 } from "../service/noteService.js";
 import {
+  AlbumApiError,
   AlbumMediaError,
   addAlbumPhotos,
   createAlbum,
@@ -795,6 +796,11 @@ function handleError(err: unknown, c: Context<any, any, any>) {
   }
   if (err instanceof NotLoggedInError || err instanceof LiffNotLoggedInError) {
     return c.json({ ok: false, error: "not logged in" }, 401);
+  }
+  if (err instanceof AlbumApiError) {
+    log.warn({ err, status: err.status, code: err.code }, "album api error");
+    c.header("Cache-Control", "private, no-store");
+    return c.json({ ok: false, error: err.userMessage }, err.status);
   }
   if (err instanceof CallNotAllowedError) {
     return c.json({ ok: false, error: err.message }, 403);
