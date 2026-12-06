@@ -66,6 +66,7 @@ import {
   type StagedMediaType,
 } from "../service/mediaSendStaging.js";
 import {
+  NoteApiError,
   commentNote,
   createNote,
   deleteNote,
@@ -165,6 +166,7 @@ import {
   ChatLockedError,
 } from "../service/lineService.js";
 import {
+  LiffApiError,
   LiffNotLoggedInError,
   ladderMembers,
   ladderGenerate,
@@ -794,11 +796,26 @@ function handleError(err: unknown, c: Context<any, any, any>) {
     c.header("Retry-After", "5");
     return c.json({ ok: false, code: "BACKUP_WORK_CAPACITY", error: err.message }, 429);
   }
-  if (err instanceof NotLoggedInError || err instanceof LiffNotLoggedInError) {
+  if (
+    err instanceof NotLoggedInError ||
+    err instanceof LiffNotLoggedInError ||
+    (err instanceof Error &&
+      (err.name === "NotLoggedInError" || err.message === "not logged in"))
+  ) {
     return c.json({ ok: false, error: "not logged in" }, 401);
   }
   if (err instanceof AlbumApiError) {
     log.warn({ err, status: err.status, code: err.code }, "album api error");
+    c.header("Cache-Control", "private, no-store");
+    return c.json({ ok: false, error: err.userMessage }, err.status);
+  }
+  if (err instanceof NoteApiError) {
+    log.warn({ err, status: err.status, code: err.code }, "note api error");
+    c.header("Cache-Control", "private, no-store");
+    return c.json({ ok: false, error: err.userMessage }, err.status);
+  }
+  if (err instanceof LiffApiError) {
+    log.warn({ err, status: err.status }, "liff api error");
     c.header("Cache-Control", "private, no-store");
     return c.json({ ok: false, error: err.userMessage }, err.status);
   }

@@ -268,30 +268,44 @@ export async function askAgentI(
     AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   ]);
   const mode = authMode === "authenticated" && session.yahooCookie ? "authenticated" : "anonymous";
+  const send = (activeCookie: string) =>
+    fetch(AGENT_I_ENDPOINT, {
+      method: "POST",
+      headers: {
+        Accept: "text/event-stream",
+        "Content-Type": "application/json",
+        "Accept-Language": "ja",
+        Origin: "https://search.yahoo.co.jp",
+        Referer: "https://search.yahoo.co.jp/",
+        Cookie: activeCookie,
+        "User-Agent":
+          "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Line/26.7.2/Agenti",
+      },
+      body: JSON.stringify(body),
+      signal,
+      redirect: "error",
+    });
   const cookie = mode === "authenticated" ? session.yahooCookie! : await getCookie(session, signal);
   assertCurrentSession(accountId, session);
-  const response = await fetch(AGENT_I_ENDPOINT, {
-    method: "POST",
-    headers: {
-      Accept: "text/event-stream",
-      "Content-Type": "application/json",
-      "Accept-Language": "ja",
-      Origin: "https://search.yahoo.co.jp",
-      Referer: "https://search.yahoo.co.jp/",
-      Cookie: cookie,
-      "User-Agent":
-        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Line/26.7.2/Agenti",
-    },
-    body: JSON.stringify(body),
-    signal,
-    redirect: "error",
-  });
+  let response = await send(cookie);
   assertCurrentSession(accountId, session);
+  if (mode === "anonymous" && (response.status === 401 || response.status === 403)) {
+    await response.body?.cancel();
+    session.anonymousCookie = undefined;
+    const refreshedCookie = await getCookie(session, signal);
+    assertCurrentSession(accountId, session);
+    response = await send(refreshedCookie);
+    assertCurrentSession(accountId, session);
+  }
   if (mode === "authenticated" && (response.status === 401 || response.status === 403)) {
+    await response.body?.cancel();
     resetAgentISession(accountId);
     throw new AgentIAuthenticationError();
   }
-  if (!response.ok) throw new Error(`Agent I API error: HTTP ${response.status}`);
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error(`Agent I API error: HTTP ${response.status}`);
+  }
   const text = extractAgentIText(await readBoundedAgentIResponse(response));
   assertCurrentSession(accountId, session);
   if (!text) throw new Error("Agent I が回答を返しませんでした");

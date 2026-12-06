@@ -263,4 +263,39 @@ describe("Agent I request contract", () => {
     );
     await expect(readBoundedAgentIResponse(streamed, 8)).rejects.toThrow("response exceeded");
   });
+
+  test("refreshes anonymous Yahoo cookie once on 401/403 without looping on persistent failure", async () => {
+    let mints = 0;
+    const sentCookies: Array<string | null> = [];
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      if (init?.method !== "POST") {
+        mints += 1;
+        return new Response("", { headers: { "set-cookie": `anon=v${mints}; Secure` } });
+      }
+      const cookie = new Headers(init.headers).get("cookie");
+      sentCookies.push(cookie);
+      if (sentCookies.length === 1) return new Response("expired", { status: 401 });
+      return new Response('data: {"text":"recovered"}\n\n');
+    }) as unknown as typeof fetch;
+
+    const ok = await askAgentI("fixture-a", "retry anon");
+    expect(ok).toEqual({ text: "recovered", authMode: "anonymous" });
+    expect(mints).toBe(2);
+    expect(sentCookies).toEqual(["anon=v1", "anon=v2"]);
+
+    let persistentPosts = 0;
+    let persistentMints = 0;
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      if (init?.method !== "POST") {
+        persistentMints += 1;
+        return new Response("", { headers: { "set-cookie": `anon=p${persistentMints}; Secure` } });
+      }
+      persistentPosts += 1;
+      return new Response("denied", { status: 403 });
+    }) as unknown as typeof fetch;
+
+    await expect(askAgentI("fixture-b", "always denied")).rejects.toThrow("HTTP 403");
+    expect(persistentMints).toBe(2);
+    expect(persistentPosts).toBe(2);
+  });
 });
