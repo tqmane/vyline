@@ -162,21 +162,9 @@ async function withAlbumChannelRetry<T>(
   run: () => Promise<T>,
 ): Promise<T> {
   await ensureAlbumProfile(client);
+  let first: T;
   try {
-    const first = await run();
-    if (!isAlbumChannelAuthPayload(first)) return first;
-    await client.base.channelTokens.reissue(ALBUM_CHANNEL_ID, true);
-    const retried = await run();
-    if (isAlbumChannelAuthPayload(retried)) {
-      const code = Number((retried as { code?: unknown }).code ?? 401);
-      throw new AlbumApiError(
-        401,
-        code,
-        "アルバムの認証に失敗しました。再読み込みしてください。",
-        `Album code=${code}`,
-      );
-    }
-    return retried;
+    first = await run();
   } catch (error) {
     if (!isAlbumChannelAuthError(error)) throw toAlbumApiError(error);
     await client.base.channelTokens.reissue(ALBUM_CHANNEL_ID, true);
@@ -195,6 +183,23 @@ async function withAlbumChannelRetry<T>(
     } catch (retryError) {
       throw toAlbumApiError(retryError);
     }
+  }
+  if (!isAlbumChannelAuthPayload(first)) return first;
+  await client.base.channelTokens.reissue(ALBUM_CHANNEL_ID, true);
+  try {
+    const retried = await run();
+    if (isAlbumChannelAuthPayload(retried)) {
+      const code = Number((retried as { code?: unknown }).code ?? 401);
+      throw new AlbumApiError(
+        401,
+        code,
+        "アルバムの認証に失敗しました。再読み込みしてください。",
+        `Album code=${code}`,
+      );
+    }
+    return retried;
+  } catch (retryError) {
+    throw toAlbumApiError(retryError);
   }
 }
 
