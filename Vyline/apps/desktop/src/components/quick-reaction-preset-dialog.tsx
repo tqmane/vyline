@@ -176,25 +176,24 @@ export function QuickReactionPresetDialog({
         <p className="mb-1.5 text-[0.7rem] font-medium text-[var(--vy-text-dim)]">
           所有している LINE 絵文字から選ぶ
         </p>
-        <div className="max-h-64 overflow-hidden rounded-xl border border-[var(--vy-border)]">
-          <StickerEmojiPanel
-            accountId={accountId}
-            embedded
-            emojiOnly
-            onPickSticker={() => {}}
-            onSendCombinationSticker={() => {}}
-            onPickEmoji={(productId, emojiId, metadata) => {
-              if (!metadata) return;
-              assignToSelected({
-                kind: "emoji",
-                productId,
-                emojiId,
-                resourceType: metadata.resourceType,
-                version: metadata.version,
-              });
-            }}
-          />
-        </div>
+        <StickerEmojiPanel
+          accountId={accountId}
+          embedded
+          emojiOnly
+          className="h-[min(300px,42dvh)] min-h-56 rounded-xl"
+          onPickSticker={() => {}}
+          onSendCombinationSticker={() => {}}
+          onPickEmoji={(productId, emojiId, metadata) => {
+            if (!metadata) return;
+            assignToSelected({
+              kind: "emoji",
+              productId,
+              emojiId,
+              resourceType: metadata.resourceType,
+              version: metadata.version,
+            });
+          }}
+        />
       </div>
 
       <div className="sticky bottom-0 mt-3 flex items-center justify-between gap-2 border-t border-[var(--vy-border)] bg-[var(--vy-surface)] pt-2.5">
