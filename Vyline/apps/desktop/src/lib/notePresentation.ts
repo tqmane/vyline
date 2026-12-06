@@ -9,6 +9,9 @@ const text = (value: unknown): string => typeof value === "string" || typeof val
 export function assertNoteResponse(value: unknown): void {
   const root = record(value);
   if (root.ok === false) throw new Error(text(root.error) || "ノートの操作に失敗しました");
+  if (root.code !== undefined && Number(root.code) !== 0) {
+    throw new Error(text(root.error ?? root.message) || "ノートの操作に失敗しました");
+  }
 }
 
 export function noteView(value: unknown, selfMid?: string) {

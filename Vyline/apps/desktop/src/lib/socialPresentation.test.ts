@@ -46,6 +46,8 @@ test("unknown/denied/other-user note permissions remain read-only; malformed inp
   expect(noteView({ postInfo: { editable: false, permissions: { canEdit: true } } }, "self").canEdit).toBe(false);
   expect(noteView({ contents: { postId: "legacy-id", text: "legacy" } }).id).toBe("legacy-id");
   expect(() => assertNoteResponse({ ok: false, error: "no permission" })).toThrow("no permission");
+  expect(() => assertNoteResponse({ code: 401, message: "unauthorized" })).toThrow("unauthorized");
+  expect(() => assertNoteResponse({ code: 0, result: {} })).not.toThrow();
   expect(noteView(null).media).toEqual([]);
   expect(noteView({ contents: { media: [null, 1, "bad"], sticonMetas: [{}] } }).sticons).toEqual([]);
 });

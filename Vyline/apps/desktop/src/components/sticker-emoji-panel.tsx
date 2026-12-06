@@ -128,10 +128,12 @@ export function StickerEmojiPanel({
   onClose,
   embedded = false,
   emojiOnly = false,
+  className,
 }: {
   accountId: string | null;
   embedded?: boolean;
   emojiOnly?: boolean;
+  className?: string;
   onClose?: () => void;
   onPickSticker: (packageId: string, stickerId: string, isPremium?: boolean) => void;
   onPickEmoji: (packageId: string, sticonId: string, metadata?: CatalogPack["reaction"]) => void;
@@ -613,9 +615,10 @@ export function StickerEmojiPanel({
         embedded
           ? "relative w-full"
           : "absolute bottom-full left-3 z-50 mb-2 w-[min(460px,calc(100%_-_1.5rem))] shadow-2xl md:left-5 md:w-[min(460px,calc(100%_-_2.5rem))]",
+        className,
       )}
     >
-      <div data-native-sticker-tabs="true" data-native-strip="true" className="flex items-center gap-1 border-b border-[var(--vy-border)] px-1.5 pt-1.5">
+      <div data-native-sticker-tabs="true" data-native-strip="true" className="flex shrink-0 items-center gap-1 border-b border-[var(--vy-border)] px-1.5 pt-1.5">
         {(
           [
             ["sticker", "スタンプ"],
@@ -661,7 +664,7 @@ export function StickerEmojiPanel({
       </div>
 
       {tab !== "favorite" && (
-        <div data-native-sticker-packs="true" data-native-strip="true" className="flex gap-1 overflow-x-auto border-b border-[var(--vy-border)] px-1.5 py-1 [scrollbar-width:thin]">
+        <div data-native-sticker-packs="true" data-native-strip="true" className="flex shrink-0 gap-1 overflow-x-auto border-b border-[var(--vy-border)] px-1.5 py-1 [scrollbar-width:thin]">
           {packs.map((p) => (
             <button
               key={p.packageId}
