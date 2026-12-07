@@ -63,6 +63,30 @@ const BASE = "/api";
 const SUBDEVICE_INSTALLATION_ID_KEY = "vyline:subdevice-installation-id";
 const INSTALLATION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+type SessionExpiredHandler = (accountId: string, message?: string) => void;
+let sessionExpiredHandler: SessionExpiredHandler | null = null;
+
+export function setSessionExpiredHandler(handler: SessionExpiredHandler | null): void {
+  sessionExpiredHandler = handler;
+}
+
+function maybeNotifySessionExpired(path: string, status: number, payload: unknown): void {
+  if (status !== 401 || !payload || typeof payload !== "object") return;
+  const record = payload as { code?: unknown; error?: unknown };
+  if (record.code !== "REAUTH_REQUIRED") return;
+  const match = path.match(/^\/line\/([^/]+)(?:\/|$)/);
+  if (!match) return;
+  let accountId = match[1]!;
+  try {
+    accountId = decodeURIComponent(accountId);
+  } catch {
+    // keep raw segment if malformed
+  }
+  const message =
+    typeof record.error === "string" && record.error.trim() ? record.error : undefined;
+  sessionExpiredHandler?.(accountId, message);
+}
+
 function getSubdeviceInstallationId(): string | null {
   if (typeof localStorage === "undefined" || typeof crypto?.getRandomValues !== "function")
     return null;
@@ -224,7 +248,9 @@ async function request<T>(
     body: hasBody ? JSON.stringify(body) : undefined,
     ...(timeoutMs !== undefined ? { timeoutMs } : {}),
   });
-  return parseJsonResponse<T>(res);
+  const parsed = await parseJsonResponse<T>(res);
+  maybeNotifySessionExpired(path, res.status, parsed);
+  return parsed;
 }
 
 async function uploadBinary<T>(path: string, body: Blob, extraHeaders?: HeadersInit): Promise<T> {
@@ -236,7 +262,9 @@ async function uploadBinary<T>(path: string, body: Blob, extraHeaders?: HeadersI
       "リバースプロキシがアップロードchunkを拒否しました（HTTP 413）。Nginx の client_max_body_size が 512 KiB 未満になっていないか確認してください。",
     );
   }
-  return parseJsonResponse<T>(res);
+  const parsed = await parseJsonResponse<T>(res);
+  maybeNotifySessionExpired(path, res.status, parsed);
+  return parsed;
 }
 
 function binaryMediaHeaders(
@@ -474,7 +502,7 @@ export const api = {
         platform,
       }),
     heartbeat: (sessionToken: string) =>
-      request<{ ok: boolean; device?: { accountId: string } }>(
+      request<{ ok: boolean; device?: { accountId: string }; reauthRequired?: boolean }>(
         "POST",
         "/auth/subdevices/heartbeat",
         undefined,

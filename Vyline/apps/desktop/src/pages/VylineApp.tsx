@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { Navigate } from "react-router-dom";
+import { Navigate, useNavigate } from "react-router-dom";
 import { useAuthStore } from "../stores/authStore.js";
 import { useStore } from "../lib/store.js";
 import { useVylineSync } from "../hooks/useVylineSync.js";
@@ -24,6 +24,7 @@ const SettingsSections = lazy(() =>
 const ACCOUNT_MID = /^u[0-9a-f]{32}$/i;
 
 export function VylineApp() {
+  const navigate = useNavigate();
   const mode = useDesignSystemStore((state) => state.mode);
   const compose = isComposeMode(mode);
   const initialized = useAuthStore((s) => s.initialized);
@@ -31,6 +32,10 @@ export function VylineApp() {
   const error = useAuthStore((s) => s.error);
   const accounts = useAuthStore((s) => s.accounts);
   const activeAccountId = useAuthStore((s) => s.activeAccountId);
+  const sessionExpiredAccountId = useAuthStore((s) => s.sessionExpiredAccountId);
+  const sessionExpiredMessage = useAuthStore((s) => s.sessionExpiredMessage);
+  const openLogin = useAuthStore((s) => s.openLogin);
+  const refreshAccounts = useAuthStore((s) => s.refreshAccounts);
   const bootstrap = useAuthStore((s) => s.bootstrap);
   const screen = useStore((s) => s.screen);
   const showUpdateNote = useStore((s) => s.showUpdateNote);
@@ -44,6 +49,11 @@ export function VylineApp() {
   const setupBypassedAccounts = useRef<Set<string>>(new Set());
 
   const currentAccountId = accountId ?? activeAccountId ?? accounts[0] ?? null;
+  const isSubdevice =
+    typeof localStorage !== "undefined" && Boolean(localStorage.getItem("vyline:subdevice-session"));
+  const currentSessionExpired = Boolean(
+    currentAccountId && sessionExpiredAccountId === currentAccountId && sessionExpiredMessage,
+  );
   const hasValidMid = Boolean(mid && ACCOUNT_MID.test(mid));
   const chatVisible =
     screen === "chat" ||
@@ -87,8 +97,8 @@ export function VylineApp() {
     setupBypassedAccounts.current.add(currentAccountId);
   }
 
-  // 同意前は同期・通信を開始しない
-  useVylineSync(initialized && accounts.length > 0 && consented);
+  // 同意前およびセッション失効中は同期・通信を開始しない
+  useVylineSync(initialized && accounts.length > 0 && consented && !currentSessionExpired);
 
   if (!initialized || loading) {
     return (
@@ -155,6 +165,36 @@ export function VylineApp() {
   return (
     <main className="min-h-dvh bg-[var(--vy-bg)] text-[var(--vy-text)]">
       <ThemeApplier />
+      {currentSessionExpired && sessionExpiredMessage && (
+        <div
+          role="alert"
+          className="fixed inset-x-0 top-0 z-50 flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/40 bg-amber-950/95 px-4 py-2.5 text-xs text-amber-100 shadow-lg backdrop-blur"
+        >
+          <span>{sessionExpiredMessage}</span>
+          <div className="flex items-center gap-2">
+            {isSubdevice ? (
+              <button
+                type="button"
+                onClick={() => void refreshAccounts()}
+                className="rounded-lg border border-amber-300/40 bg-amber-500/20 px-3 py-1 font-semibold text-amber-50 transition-colors hover:bg-amber-500/30"
+              >
+                再確認
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  openLogin("manual", currentAccountId);
+                  navigate("/login");
+                }}
+                className="rounded-lg bg-amber-500 px-3 py-1 font-semibold text-zinc-950 transition-colors hover:bg-amber-400"
+              >
+                再認証する
+              </button>
+            )}
+          </div>
+        </div>
+      )}
       {(!compose || !chatVisible) && indexing?.active && (
         <FloatNotice>{indexing.label}</FloatNotice>
       )}

@@ -1835,6 +1835,7 @@ export const useStore = create<State>()(
               set((st) => ({
                 messages: st.messages.map((m) => (m.id === tempId ? { ...m, status: "failed" } : m)),
               }));
+              if (res.error) get().showNotice(res.error);
               return;
             }
             if (res.message) {
