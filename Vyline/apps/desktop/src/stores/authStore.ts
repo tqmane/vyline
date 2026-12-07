@@ -11,7 +11,7 @@
 import { create } from "zustand";
 import { vylineClientClearHydration } from "../lib/vyline-cache";
 import { persist } from "zustand/middleware";
-import { api } from "../api/client.js";
+import { api, setSessionExpiredHandler } from "../api/client.js";
 import type { SavedSession } from "@vyline/types";
 
 interface AuthState {
@@ -26,12 +26,17 @@ interface AuthState {
   pendingLoginAccountId: string | null;
   /** login 画面を開いた理由。auto=起動時のみ / manual=サイドバーからの追加・切替 */
   loginMode: "auto" | "manual";
+  /** 実行中に LINE セッション失効を検知したアカウント（永続化しない） */
+  sessionExpiredAccountId: string | null;
+  sessionExpiredMessage: string | null;
 
   setActiveAccount: (id: string) => void;
   activateSubdevice: (accountId: string) => void;
   setPendingLogin: (id: string | null) => void;
   /** ログイン画面を開く。manual の場合は戻るボタンを表示する */
   openLogin: (mode: "auto" | "manual", accountId?: string | null) => void;
+  /** 実行中の 401 REAUTH_REQUIRED を受けて再認証状態へ移行する */
+  notifySessionExpired: (accountId: string, message?: string) => Promise<void>;
   /** 保存済みトークンを restore し、active 一覧を更新 */
   refreshAccounts: () => Promise<void>;
   /** 自動 restore せず一覧だけ更新（ログイン画面用） */
@@ -53,6 +58,11 @@ interface AuthState {
 
 const BACKEND_STARTUP_BACKOFF_MS = 500;
 const BACKEND_STARTUP_BACKOFF_MAX_MS = 5_000;
+const SUBDEVICE_REAUTH_MESSAGE =
+  "LINEセッションの有効期限が切れました。ホスト側（PC/サーバー）の Vyline で再認証してください。";
+const OWNER_REAUTH_MESSAGE =
+  "LINEセッションの有効期限が切れました。再認証すると履歴・E2EE鍵・設定はそのまま引き継がれます。";
+let reauthInflight: { accountId: string; promise: Promise<void> } | null = null;
 
 function isBackendStartupError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
@@ -80,6 +90,8 @@ export const useAuthStore = create<AuthState>()(
       error: null,
       pendingLoginAccountId: null,
       loginMode: "auto",
+      sessionExpiredAccountId: null,
+      sessionExpiredMessage: null,
 
       setActiveAccount: (id) => set({ activeAccountId: id }),
 
@@ -94,12 +106,44 @@ export const useAuthStore = create<AuthState>()(
           error: null,
           pendingLoginAccountId: null,
           loginMode: "auto",
+          sessionExpiredAccountId: null,
+          sessionExpiredMessage: null,
         }),
 
       setPendingLogin: (id) => set({ pendingLoginAccountId: id }),
 
       openLogin: (mode, accountId = null) =>
         set({ loginMode: mode, pendingLoginAccountId: accountId }),
+
+      notifySessionExpired: async (accountId, message) => {
+        const subdeviceToken =
+          typeof localStorage !== "undefined"
+            ? localStorage.getItem("vyline:subdevice-session")
+            : null;
+        if (subdeviceToken) {
+          set({
+            sessionExpiredAccountId: accountId,
+            sessionExpiredMessage: SUBDEVICE_REAUTH_MESSAGE,
+          });
+          return;
+        }
+        if (reauthInflight?.accountId === accountId) {
+          return reauthInflight.promise;
+        }
+        set({
+          sessionExpiredAccountId: accountId,
+          sessionExpiredMessage: message ?? OWNER_REAUTH_MESSAGE,
+          pendingLoginAccountId: accountId,
+        });
+        const promise = get()
+          .refreshAccounts()
+          .catch(() => undefined)
+          .finally(() => {
+            if (reauthInflight?.promise === promise) reauthInflight = null;
+          });
+        reauthInflight = { accountId, promise };
+        return promise;
+      },
 
       refreshSessions: async () => {
         if (
@@ -135,6 +179,12 @@ export const useAuthStore = create<AuthState>()(
             );
           }
           get().activateSubdevice(result.device.accountId);
+          if (result.reauthRequired) {
+            set({
+              sessionExpiredAccountId: result.device.accountId,
+              sessionExpiredMessage: SUBDEVICE_REAUTH_MESSAGE,
+            });
+          }
           return;
         }
         const res = await api.auth.accounts();
@@ -146,7 +196,15 @@ export const useAuthStore = create<AuthState>()(
         const saved = res.saved;
         const sessions = res.sessions ?? [];
 
-        set({ accounts: active, saved, sessions });
+        const expiredId = get().sessionExpiredAccountId;
+        set({
+          accounts: active,
+          saved,
+          sessions,
+          ...(expiredId && active.includes(expiredId)
+            ? { sessionExpiredAccountId: null, sessionExpiredMessage: null }
+            : {}),
+        });
 
         const current = get().activeAccountId;
         if (active.length === 0) {
@@ -187,6 +245,8 @@ export const useAuthStore = create<AuthState>()(
           error: null,
           loginMode: "auto",
           pendingLoginAccountId: null,
+          sessionExpiredAccountId: null,
+          sessionExpiredMessage: null,
         });
         // 少し待ってトークン保存・プロフィール追記を待つ
         await new Promise((r) => setTimeout(r, 400));
@@ -331,3 +391,7 @@ export const useAuthStore = create<AuthState>()(
     },
   ),
 );
+
+setSessionExpiredHandler((accountId, message) => {
+  void useAuthStore.getState().notifySessionExpired(accountId, message);
+});

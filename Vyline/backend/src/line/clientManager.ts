@@ -22,9 +22,9 @@ import {
   getToken,
   storagePathForAccount,
   loadTokens,
-  deleteToken,
   updateSessionMeta,
 } from "../storage/tokenStore.js";
+import { extractLineErrorDetails, isLineSessionInvalidError } from "./sessionErrors.js";
 import { getVylineProfile } from "../vyline/profileBridge.js";
 import { warmLineCache, detachFetchOps } from "../service/lineService.js";
 import { redactForDiagnostics } from "../service/redaction.js";
@@ -369,6 +369,10 @@ function startFetchOpsLoop(client: VylineClient, accountId: string): void {
         errorStreak = 0;
       } catch (err) {
         if (abort.signal.aborted || clients.get(accountId)?.client !== client) break;
+        if (isLineSessionInvalidError(err)) {
+          await markSessionReauthRequired(accountId, err);
+          break;
+        }
         const msg = err instanceof Error ? err.message : String(err);
         const isTimeout =
           err instanceof Error &&
@@ -815,28 +819,11 @@ async function restoreAllSessionsImpl(): Promise<void> {
     try {
       await loginWithToken(id);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      const expiredDevice = msg.includes("NOT_AUTHORIZED_DEVICE") && msg.includes("EXPIRED");
-      if (expiredDevice) {
-        removeClient(id);
-        await updateSessionMeta(id, { reauthRequired: true });
-        log.warn({ accountId: id }, "saved session expired; reauthentication required");
+      if (isLineSessionInvalidError(err)) {
+        await markSessionReauthRequired(id, err);
         continue;
       }
-      const authFailed =
-        msg.includes("AUTHENTICATION_FAILED") ||
-        msg.includes("Authentication Failed") ||
-        msg.includes("status=403") ||
-        msg.includes("NOT_AUTHORIZED_DEVICE") ||
-        msg.includes("V3_TOKEN_CLIENT_LOGGED_OUT") ||
-        msg.includes("logged out");
-      if (authFailed) {
-        await deleteToken(id);
-        removeClient(id);
-        log.warn({ accountId: id }, "cleared invalid saved token");
-      } else {
-        log.warn({ accountId: id, err }, "failed to restore session");
-      }
+      log.warn({ accountId: id, err }, "failed to restore session");
     }
   }
 }
@@ -988,6 +975,27 @@ export function getQrUrl(accountId: string): string | null {
 
 export function getLoggedInAt(accountId: string): number | null {
   return clients.get(accountId)?.loggedInAt ?? null;
+}
+
+export async function markSessionReauthRequired(
+  accountId: string,
+  err?: unknown,
+): Promise<void> {
+  removeClient(accountId);
+  try {
+    await updateSessionMeta(accountId, { reauthRequired: true });
+  } catch (metaErr) {
+    log.warn({ accountId, err: metaErr }, "failed to mark session reauthRequired");
+  }
+  const details = err ? extractLineErrorDetails(err) : null;
+  log.warn(
+    {
+      accountId,
+      code: details?.code || undefined,
+      reason: details?.reason || undefined,
+    },
+    "LINE session invalidated; reauthentication required",
+  );
 }
 
 export function removeClient(accountId: string): void {
