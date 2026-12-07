@@ -34,6 +34,9 @@ beforeEach(() => {
     initialized: false,
     loading: false,
     error: null,
+    pendingLoginAccountId: null,
+    sessionExpiredAccountId: null,
+    sessionExpiredMessage: null,
   });
 });
 afterEach(() => {
@@ -105,5 +108,60 @@ describe("paired browser authentication", () => {
     await api.subdevices.heartbeat("vys_test");
     expect(ids[0]).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     expect(ids[1]).toBe(ids[0]);
+  });
+
+  test("surfaces host reauthRequired on subdevice heartbeat without dropping pairing and clears when recovered", async () => {
+    storage.set("vyline:subdevice-session", "vys_test");
+    let hostReauth = true;
+    spyOn(globalThis, "fetch").mockImplementation((async () =>
+      Response.json({
+        ok: true,
+        device: { accountId: "account-2" },
+        ...(hostReauth ? { reauthRequired: true } : {}),
+      })) as unknown as typeof fetch);
+
+    await useAuthStore.getState().refreshAccounts();
+    expect(useAuthStore.getState()).toMatchObject({
+      activeAccountId: "account-2",
+      accounts: ["account-2"],
+      sessionExpiredAccountId: "account-2",
+    });
+    expect(useAuthStore.getState().sessionExpiredMessage).toContain("再認証");
+
+    hostReauth = false;
+    await useAuthStore.getState().refreshAccounts();
+    expect(useAuthStore.getState()).toMatchObject({
+      activeAccountId: "account-2",
+      accounts: ["account-2"],
+      sessionExpiredAccountId: null,
+      sessionExpiredMessage: null,
+    });
+  });
+
+  test("refreshes owner accounts and marks pendingLoginAccountId when session expires at runtime", async () => {
+    useAuthStore.setState({
+      activeAccountId: "account-2",
+      accounts: ["account-2"],
+      saved: ["account-2"],
+      sessions: [],
+      initialized: true,
+    });
+    spyOn(globalThis, "fetch").mockResolvedValue(
+      Response.json({
+        ok: true,
+        active: [],
+        saved: ["account-2"],
+        sessions: [{ accountId: "account-2", hasToken: true, reauthRequired: true }],
+      }),
+    );
+
+    await useAuthStore.getState().notifySessionExpired("account-2", "expired");
+    expect(useAuthStore.getState()).toMatchObject({
+      activeAccountId: null,
+      accounts: [],
+      pendingLoginAccountId: "account-2",
+      sessionExpiredAccountId: "account-2",
+      sessionExpiredMessage: "expired",
+    });
   });
 });

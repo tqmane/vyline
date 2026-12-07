@@ -13,6 +13,8 @@ import {
   setSubdeviceBlocked,
   type Subdevice,
 } from "../storage/subdeviceStore.js";
+import { getClient } from "../line/clientManager.js";
+import { getToken } from "../storage/tokenStore.js";
 import {
   bearerTokenFromAuthorization,
   requiresRemoteAuthentication,
@@ -176,7 +178,16 @@ subdeviceRouter.post("/heartbeat", async (c) => {
     bearerTokenFromAuthorization(c.req.header("authorization")),
     installationId(c),
   );
-  return device ? c.json({ ok: true, device }) : c.json({ ok: false, error: "unauthorized" }, 401);
+  if (!device) return c.json({ ok: false, error: "unauthorized" }, 401);
+  const tokenEntry = getClient(device.accountId)
+    ? undefined
+    : await getToken(device.accountId).catch(() => undefined);
+  const reauthRequired = Boolean(tokenEntry?.reauthRequired);
+  return c.json({
+    ok: true,
+    device,
+    ...(reauthRequired ? { reauthRequired: true } : {}),
+  });
 });
 
 subdeviceRouter.delete("/:id", async (c) => {

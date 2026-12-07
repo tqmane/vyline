@@ -97,7 +97,13 @@ import {
   updateAlbum,
   uploadAlbumMedia,
 } from "../service/albumService.js";
-import { getClient, getContentClient } from "../line/clientManager.js";
+import { getClient, getContentClient, markSessionReauthRequired } from "../line/clientManager.js";
+import {
+  extractLineErrorDetails,
+  isLineSessionInvalidError,
+  SESSION_REAUTH_MESSAGE,
+} from "../line/sessionErrors.js";
+import { getToken } from "../storage/tokenStore.js";
 import {
   fetchProfile,
   fetchContactProfile,
@@ -789,7 +795,7 @@ function isLiffError(res: unknown): { statusCode: number; statusMessage: string 
 
 // ─── error helper ─────────────────────────────
 
-function handleError(err: unknown, c: Context<any, any, any>) {
+async function handleError(err: unknown, c: Context<any, any, any>) {
   if (err instanceof BackupStorageLimitError)
     return c.json({ ok: false, code: "BACKUP_STORAGE_LIMIT", error: err.message }, 507);
   if (err instanceof BackupWorkCapacityError) {
@@ -802,7 +808,23 @@ function handleError(err: unknown, c: Context<any, any, any>) {
     (err instanceof Error &&
       (err.name === "NotLoggedInError" || err.message === "not logged in"))
   ) {
+    const accountId = c.req.param("accountId");
+    if (accountId) {
+      const saved = await getToken(accountId).catch(() => undefined);
+      if (saved?.reauthRequired) {
+        c.header("Cache-Control", "private, no-store");
+        return c.json({ ok: false, code: "REAUTH_REQUIRED", error: SESSION_REAUTH_MESSAGE }, 401);
+      }
+    }
     return c.json({ ok: false, error: "not logged in" }, 401);
+  }
+  if (isLineSessionInvalidError(err)) {
+    const accountId = c.req.param("accountId");
+    if (accountId) {
+      await markSessionReauthRequired(accountId, err);
+    }
+    c.header("Cache-Control", "private, no-store");
+    return c.json({ ok: false, code: "REAUTH_REQUIRED", error: SESSION_REAUTH_MESSAGE }, 401);
   }
   if (err instanceof AlbumApiError) {
     log.warn({ err, status: err.status, code: err.code }, "album api error");
@@ -914,7 +936,15 @@ function handleError(err: unknown, c: Context<any, any, any>) {
     log.warn({ err }, "line api network error");
     return c.json({ ok: false, error: "upstream service unavailable" }, 502);
   }
-  log.error({ err }, "line api error");
+  const details = extractLineErrorDetails(err);
+  log.error(
+    {
+      err,
+      lineCode: details.code || undefined,
+      lineReason: details.reason || undefined,
+    },
+    "line api error",
+  );
   return c.json({ ok: false, error: "internal server error" }, 500);
 }
 
