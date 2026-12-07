@@ -411,9 +411,9 @@ export function stopFetchOpsLoop(accountId: string): void {
 }
 
 function watchAuthToken(client: VylineClient, accountId: string): void {
-  const previousWatch = tokenWatchIntervals.get(accountId);
-  if (previousWatch) clearInterval(previousWatch);
-  tokenWatchIntervals.delete(accountId);
+  const previousCleanup = tokenWatchCleanups.get(accountId);
+  if (previousCleanup) previousCleanup();
+  tokenWatchCleanups.delete(accountId);
   try {
     patchGroupKeyLookup(client);
   } catch (err) {
@@ -435,9 +435,9 @@ function watchAuthToken(client: VylineClient, accountId: string): void {
     log.trace({ vylineType: t, stackData: safeStackLogData(t, data) }, "vyline stack log");
   });
 
-  const persist = async (reason: string) => {
+  const persist = async (reason: string, tokenOverride?: string) => {
     if (clients.get(accountId)?.client !== client) return;
-    const token = client.authToken ?? client.base.authToken;
+    const token = tokenOverride ?? client.authToken ?? client.base.authToken;
     const profile = client.base.profile;
     const meta: {
       mid?: string;
@@ -491,20 +491,65 @@ function watchAuthToken(client: VylineClient, accountId: string): void {
   });
 
   let lastToken = String(client.authToken ?? client.base.authToken ?? "");
+  const onTokenUpdate = (nextToken: string) => {
+    if (clients.get(accountId)?.client !== client) return;
+    if (!nextToken || nextToken === lastToken) return;
+    lastToken = nextToken;
+    void persist("token-refresh", nextToken);
+  };
+  client.base.on("update:authtoken", onTokenUpdate);
+
+  let proactiveRefreshInflight = false;
+  const maybeProactiveRefresh = async (): Promise<void> => {
+    if (proactiveRefreshInflight) return;
+    if (clients.get(accountId)?.client !== client) return;
+    proactiveRefreshInflight = true;
+    try {
+      const refreshToken = await client.base.storage.get("refreshToken");
+      if (typeof refreshToken !== "string" || !refreshToken) return;
+      const rawExpire = await client.base.storage.get("expire");
+      const expireSec = typeof rawExpire === "number" ? rawExpire : Number(rawExpire);
+      if (!Number.isFinite(expireSec) || expireSec <= 0) return;
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (nowSec + PROACTIVE_REFRESH_LEAD_SEC < expireSec) return;
+      log.info(
+        { accountId, remainingSec: Math.max(0, expireSec - nowSec) },
+        "proactively refreshing V3 access token before expiry",
+      );
+      await client.base.auth.tryRefreshToken();
+    } catch (err) {
+      if (clients.get(accountId)?.client !== client) return;
+      if (isLineSessionInvalidError(err)) {
+        await markSessionReauthRequired(accountId, err);
+        return;
+      }
+      log.warn({ accountId, err }, "proactive V3 token refresh failed");
+    } finally {
+      proactiveRefreshInflight = false;
+    }
+  };
+
+  void maybeProactiveRefresh();
+
   const interval = setInterval(
     () => {
       const current = String(client.authToken ?? client.base.authToken ?? "");
       if (current && current !== lastToken) {
         lastToken = current;
-        void persist("token-refresh");
+        void persist("token-refresh", current);
       }
+      void maybeProactiveRefresh();
     },
     5 * 60 * 1000,
   );
-  tokenWatchIntervals.set(accountId, interval);
+  tokenWatchCleanups.set(accountId, () => {
+    clearInterval(interval);
+    client.base.off("update:authtoken", onTokenUpdate);
+  });
 }
 
-const tokenWatchIntervals = new Map<string, ReturnType<typeof setInterval>>();
+const tokenWatchCleanups = new Map<string, () => void>();
+const PROACTIVE_REFRESH_LEAD_SEC = 30 * 60;
 
 const SESSION_READY_GRACE_MS = 1_500;
 const SESSION_READY_RETRY_DELAYS_MS = [0, 250, 750] as const;
@@ -762,13 +807,39 @@ export async function loginWithToken(accountId: string): Promise<VylineClient> {
 
     log.info({ accountId }, "restoring session with authToken via Vyline");
 
-    const client = await vylineLoginToken(entry.authToken, {
+    const restoreInit = {
       profile: getVylineProfile(),
       storagePath: entry.storageFile,
       ...(entry.deviceMode ? { deviceMode: entry.deviceMode } : {}),
-    });
+    };
 
-    await activateClient(accountId, client, generation);
+    let firstClient: VylineClient | undefined;
+    let client: VylineClient;
+    try {
+      firstClient = await vylineLoginToken(entry.authToken, restoreInit);
+      client = await activateClient(accountId, firstClient, generation);
+    } catch (err) {
+      if (!isLineSessionInvalidError(err)) throw err;
+      if (firstClient) firstClient.base.disabled = true;
+      log.info(
+        { accountId, deviceMode: entry.deviceMode },
+        "stored authToken rejected; attempting stored refreshToken",
+      );
+      try {
+        const refreshed = await vylineLoginStoredRefreshToken({
+          ...restoreInit,
+          authToken: entry.authToken,
+        });
+        client = await activateClient(accountId, refreshed, generation);
+      } catch (refreshErr) {
+        const msg = refreshErr instanceof Error ? refreshErr.message : String(refreshErr);
+        if (msg.includes("refreshToken not found")) {
+          throw err;
+        }
+        throw refreshErr;
+      }
+    }
+
     log.info({ accountId }, "token login success");
     return client;
   })();
@@ -1003,10 +1074,10 @@ export function removeClient(accountId: string): void {
   beginMainLogin(accountId);
   stopFetchOpsLoop(accountId);
   detachFetchOps(accountId);
-  const tokenWatch = tokenWatchIntervals.get(accountId);
-  if (tokenWatch) {
-    clearInterval(tokenWatch);
-    tokenWatchIntervals.delete(accountId);
+  const cleanupTokenWatch = tokenWatchCleanups.get(accountId);
+  if (cleanupTokenWatch) {
+    cleanupTokenWatch();
+    tokenWatchCleanups.delete(accountId);
   }
   clients.delete(accountId);
   sessionRestoreInflight.delete(accountId);
